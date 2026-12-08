@@ -1,0 +1,9 @@
+/build/
+/firmware/
+/.west/
+/zmk/
+/zephyr-workspace/
+*.uf2
+*.hex
+*.bin
+!docs/**

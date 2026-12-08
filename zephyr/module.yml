@@ -1,0 +1,6 @@
+name: zmk-sonsei
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    board_root: .
