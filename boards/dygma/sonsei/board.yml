@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+
+board:
+  name: sonsei
+  full_name: Dygma Sonsei (main chip, nRF52840)
+  vendor: dygma
+  socs:
+    - name: nrf52840

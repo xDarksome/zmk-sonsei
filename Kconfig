@@ -1,1 +1,16 @@
-# Options for the Sonsei drivers are added here as they are written.
+# SPDX-License-Identifier: MIT
+
+config SONSEI_BOOTLOADER_TOUCH
+    bool "Restart into Dygma's bootloader after a 1200-baud touch"
+    default y
+    depends on BOARD_SONSEI
+    depends on $(dt_nodelabel_enabled,boot_request_partition)
+    depends on USB_CDC_ACM && UART_LINE_CTRL
+    depends on FLASH && FLASH_MAP && FLASH_PAGE_LAYOUT && REBOOT
+    select CDC_ACM_DTE_RATE_CALLBACK_SUPPORT
+    select CRC
+    help
+      When the host sets the Sonsei's USB serial port to 1200 baud and drops
+      DTR, writes the update request to Dygma's bootloader settings page and
+      restarts. Dygma's bootloader then waits for Bazecor, which can write
+      Dygma's firmware back.

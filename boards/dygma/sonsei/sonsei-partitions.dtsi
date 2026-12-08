@@ -1,0 +1,53 @@
+/*
+ * The Sonsei's flash, as Dygma's firmware lays it out. ZMK lives inside the
+ * region Dygma's application uses (0x27000..0xF0000), so that Dygma's
+ * bootloader, its seal and its settings pages are never written by ZMK, and
+ * Dygma's firmware can be written back with Bazecor.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+&flash0 {
+    partitions {
+        compatible = "fixed-partitions";
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        /* Nordic's MBR and S140 7.2. ZMK does not use the SoftDevice. */
+        mbr_partition: partition@0 {
+            reg = <0x00000000 0x00001000>;
+            read-only;
+        };
+
+        softdevice_partition: partition@1000 {
+            reg = <0x00001000 0x00026000>;
+            read-only;
+        };
+
+        /* Dygma's application region, shared by ZMK's code and settings. */
+        code_partition: partition@27000 {
+            reg = <0x00027000 0x000b9000>;
+        };
+
+        storage_partition: partition@e0000 {
+            reg = <0x000e0000 0x00010000>;
+        };
+
+        /*
+         * Dygma's FDS and EEPROM pages, its bootloader and the application
+         * seal at 0xFD000, and the MBR parameter page at 0xFE000.
+         */
+        dygma_reserved_partition: partition@f0000 {
+            reg = <0x000f0000 0x0000f000>;
+            read-only;
+        };
+
+        /*
+         * The bootloader settings page. A valid record here with
+         * update_requested set makes Dygma's bootloader wait for Bazecor.
+         */
+        boot_request_partition: partition@ff000 {
+            reg = <0x000ff000 0x00001000>;
+        };
+    };
+};

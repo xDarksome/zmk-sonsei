@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+
+file_format: "1"
+id: sonsei
+name: Dygma Sonsei
+type: board
+arch: arm
+url: https://dygma.com/pages/sonsei
+outputs:
+  - usb
+  - ble

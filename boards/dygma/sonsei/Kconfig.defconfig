@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+
+if BOARD_SONSEI
+
+config ZMK_KEYBOARD_NAME
+    default "Sonsei ZMK"
+
+endif # BOARD_SONSEI

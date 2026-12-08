@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+
+CONFIG_ARM_MPU=y
+CONFIG_PINCTRL=y
+CONFIG_GPIO=y
+
+# Linked at 0x27000, inside Dygma's application region. The image is sealed
+# for Dygma's bootloader by scripts/seal.py.
+CONFIG_USE_DT_CODE_PARTITION=y
+CONFIG_BUILD_OUTPUT_BIN=y
+CONFIG_BUILD_OUTPUT_HEX=y
+
+# Dygma's firmware runs the 32 kHz clock from the RC oscillator.
+CONFIG_CLOCK_CONTROL_NRF_K32SRC_RC=y
+
+# Settings (Bluetooth bonds, selected profile) in storage_partition.
+CONFIG_MPU_ALLOW_FLASH_WRITE=y
+CONFIG_NVS=y
+CONFIG_SETTINGS_NVS=y
+CONFIG_FLASH=y
+CONFIG_FLASH_PAGE_LAYOUT=y
+CONFIG_FLASH_MAP=y
+
+CONFIG_ZMK_USB=y
+CONFIG_ZMK_BLE=y
+
+# The serial port for the 1200-baud bootloader entry.
+CONFIG_USB_DEVICE_STACK=y
+CONFIG_USB_CDC_ACM=y
+CONFIG_SERIAL=y
+CONFIG_UART_INTERRUPT_DRIVEN=y
+CONFIG_UART_LINE_CTRL=y
+
+# No battery reading until step 4.
+CONFIG_ZMK_BATTERY_REPORTING=n
+CONFIG_REBOOT=y
