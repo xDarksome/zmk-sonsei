@@ -22,9 +22,14 @@ jobs:
       # The image borovaka/zmk-defy-wireless pins for the same ZMK revision.
       image: zmkfirmware/zmk-dev-arm@sha256:77b62cbc6c62ca0026ed9eb511dd7fc2a13692d1b9ddbaf92bca510612390db8
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      # actions/checkout cannot fetch from a repository with SHA-256 object
+      # ids, which this one has.
+      - name: Check out
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
 
       - uses: actions/cache@v4
         with:
