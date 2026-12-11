@@ -67,6 +67,10 @@ From `src/common.h` in Dygma's Sonsei firmware (hardware v1.0):
 | Status LEDs, green and red | P0.30, P0.29 |
 | Slide switch contacts 1–3 and 2–4 | P0.27, P0.28 |
 
+## Working on the keyboard
+
+See [docs/HANDOVER.md](docs/HANDOVER.md) for the first manual test and the plan for a flash-and-test loop.
+
 ## References
 
 - [Dygmalab/DefyCommunications](https://github.com/Dygmalab/DefyCommunications): the keyscanner protocol, GPL-3.0. Drivers here are written from its description, not copied, so that this module stays MIT.
