@@ -89,3 +89,14 @@ Add a watchdog and restart-on-crash to test builds, so a bad image restarts inst
 - All key LEDs light in the base layer's colour (white) and switch to the Fn layer's colour (blue) while Fn is held.
 - The driver sends 31 packets at connection: CONNECTED, CONFIGURATION, HOST_CONNECTION, 3 palette, 20 colour-map, BRIGHTNESS and MODE_LED. After that it sends one MODE_LED per layer change. The link stays clean.
 - Colours and brightness come from devicetree (`led-palette`, `led-layer-colors`, `led-brightness` on the kscan node). Every LED of a layer uses one palette entry; the LED order isn't mapped yet.
+
+## Step 4 on hardware (0963821)
+
+- **Slide switch:** the order is USB | off | Bluetooth, and off cuts power even with the cable in. So every move between USB and Bluetooth restarts the keyboard, and the position at start decides. ZMK's preferred output follows it (applied at 0.3 s and 2.5 s). Bluetooth stays on in the USB position, so a paired host may stay connected without getting reports.
+- **Don't call `bt_disable()`.**
+  - In SYS_INIT it hung start-up: no USB, the LEDs flash red.
+  - With Bluetooth off, flash writes fail with -ECANCELED, because the driver schedules them around the radio. That covers the bootloader request and settings.
+- **Battery:** the keyscanner's first reports after connecting read about 1%, so levels are ignored for 3 s. Then the level reaches macOS over Bluetooth.
+- **Bootloader entry:** the 1200-baud touch works from both positions (1–20 s); flash.py waits up to 45 s.
+- **Bluetooth typing** works with the Mac paired as profile 0.
+- **On battery:** the keyboard keeps running when unplugged in the Bluetooth position.
