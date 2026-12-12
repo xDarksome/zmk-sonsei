@@ -119,6 +119,7 @@ enum device_id {
  * configuration as complete once layer 9 has arrived. */
 #define LED_LAYERS 10
 #define PALETTE_COLORS 16
+#define LED_COUNT_MAX 64
 /* CRC-32 of "LedModeSerializable_Layer": the keyscanner's "show a layer" LED mode. */
 #define LED_MODE_LAYER 0x244792f5
 
@@ -139,6 +140,8 @@ struct sonsei_config {
     const uint8_t *palette; /* PALETTE_COLORS * 3: red, green, blue */
     const uint8_t *layer_colors;
     uint8_t layer_colors_len;
+    const uint8_t *overrides; /* triples: layer, LED, palette entry */
+    uint8_t overrides_len;
 };
 
 struct stats {
@@ -376,19 +379,26 @@ static void send_leds(struct sonsei_data *data) {
         queue_packet(data, CMD_PALETTE_COLORS, payload, 1 + pieces[i][1] * 3);
     }
 
-    /* Colour maps, one palette entry per layer: {layer, two LEDs per byte, low nibble first}. */
+    /* Colour maps: a palette entry per layer, then per-LED overrides.
+     * {layer, two LEDs per byte, low nibble first}. */
     const int leds_per_packet = (PACKET_DATA_MAX - 1) * 2;
+    uint8_t colors[LED_COUNT_MAX];
     for (int layer = 0; layer < LED_LAYERS; layer++) {
         uint8_t color = layer < cfg->layer_colors_len ? cfg->layer_colors[layer]
                                                       : cfg->layer_colors[0];
-        color &= 0x0f;
+        memset(colors, color & 0x0f, cfg->led_count);
+        for (int i = 0; i + 2 < cfg->overrides_len; i += 3) {
+            if (cfg->overrides[i] == layer && cfg->overrides[i + 1] < cfg->led_count) {
+                colors[cfg->overrides[i + 1]] = cfg->overrides[i + 2] & 0x0f;
+            }
+        }
         for (int sent = 0; sent < cfg->led_count; sent += leds_per_packet) {
             int leds = MIN(cfg->led_count - sent, leds_per_packet);
             int bytes = (leds + 1) / 2;
             payload[0] = layer;
-            memset(&payload[1], color | (color << 4), bytes);
-            if (leds & 1) {
-                payload[bytes] &= 0x0f;
+            memset(&payload[1], 0, bytes);
+            for (int j = 0; j < leds; j++) {
+                payload[1 + j / 2] |= colors[sent + j] << ((j & 1) ? 4 : 0);
             }
             queue_packet(data, CMD_LAYER_KEYMAP_COLORS, payload, 1 + bytes);
         }
@@ -614,6 +624,10 @@ static int sonsei_init(const struct device *dev) {
     BUILD_ASSERT(DT_INST_PROP_LEN(n, led_layer_colors) >= 1, "at least one layer colour");         \
     static const uint8_t sonsei_palette_##n[] = DT_INST_PROP(n, led_palette);                      \
     static const uint8_t sonsei_layer_colors_##n[] = DT_INST_PROP(n, led_layer_colors);            \
+    BUILD_ASSERT(DT_INST_PROP(n, led_count) <= LED_COUNT_MAX, "at most 64 LEDs");                  \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, led_overrides),                                           \
+                (static const uint8_t sonsei_overrides_##n[] = DT_INST_PROP(n, led_overrides);),   \
+                (static const uint8_t sonsei_overrides_##n[1];))                                   \
     static struct sonsei_data sonsei_data_##n;                                                     \
     static const struct sonsei_config sonsei_config_##n = {                                       \
         .reset = GPIO_DT_SPEC_INST_GET_OR(n, reset_gpios, {0}),                                    \
@@ -628,6 +642,8 @@ static int sonsei_init(const struct device *dev) {
         .palette = sonsei_palette_##n,                                                             \
         .layer_colors = sonsei_layer_colors_##n,                                                   \
         .layer_colors_len = DT_INST_PROP_LEN(n, led_layer_colors),                                 \
+        .overrides = sonsei_overrides_##n,                                                         \
+        .overrides_len = DT_INST_PROP_LEN_OR(n, led_overrides, 0),                                 \
     };                                                                                             \
     DEVICE_DT_INST_DEFINE(n, sonsei_init, NULL, &sonsei_data_##n, &sonsei_config_##n, POST_KERNEL, \
                           CONFIG_KSCAN_INIT_PRIORITY, &sonsei_api);

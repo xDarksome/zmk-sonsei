@@ -63,3 +63,9 @@ properties:
     description: |
       Palette entry for every LED of each layer, starting at layer 0. Layers
       without an entry use the first one.
+
+  led-overrides:
+    type: uint8-array
+    description: |
+      Per-LED exceptions as triples: layer, LED index (0-55, the keyscanner's
+      LED order), palette entry.

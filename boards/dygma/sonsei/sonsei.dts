@@ -52,6 +52,8 @@
             00 00 00  00 00 00  00 00 00  00 00 00
         ];
         led-layer-colors = [0c];
+        /* As in the Dygma setup: LED 52 red (entry 1) while GAME (layer 4) is on. */
+        led-overrides = [04 34 01];
         led-brightness = <100>;
     };
 
