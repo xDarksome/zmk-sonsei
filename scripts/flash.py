@@ -9,6 +9,7 @@ Run with uv so that pyserial is available:
     uv run --with pyserial scripts/flash.py bootloader
     uv run --with pyserial scripts/flash.py info
     uv run --with pyserial scripts/flash.py flash Wireless_neuron.bin
+    uv run --with pyserial scripts/flash.py defaults --backup backup.json
 
 The keyboard is in one of three states, told apart by its USB ID:
 
@@ -228,6 +229,33 @@ def cmd_bootloader(args) -> None:
     log(f"bootloader at {wait_for('bootloader')}")
 
 
+def cmd_defaults(args) -> None:
+    """Make Dygma's firmware usable after its settings were erased.
+
+    Entering the bootloader from Dygma's firmware erases its settings: the
+    custom keymap reads all 65535 (no key) while keymap.onlyCustom reads 255,
+    and the palette is black. This switches to the built-in keymap and
+    writes a palette (from a backup, or white) with every LED on entry 0.
+    It does nothing when the custom keymap is not erased.
+    """
+    with open_focus() as port:
+        custom = focus(port, "keymap.custom").split()
+        if not custom or any(v != "65535" for v in custom):
+            log("the custom keymap is not erased; nothing changed")
+            return
+        focus(port, "keymap.onlyCustom 0")
+        palette = ["255", "255", "255"] + ["0"] * 45
+        if args.backup:
+            saved = json.load(open(args.backup))["values"].get("palette", "").split()
+            if len(saved) == 48:
+                palette = saved
+        focus(port, "palette " + " ".join(palette), timeout=10)
+        leds = len(focus(port, "colormap.map").split())
+        if leds:
+            focus(port, "colormap.map " + " ".join(["0"] * leds), timeout=10)
+        log(f"built-in keymap on; palette written; {leds} colormap entries set to 0")
+
+
 class Bootloader:
     def __init__(self, path: str):
         self.port = serial.Serial(path, 115200, timeout=0.05)
@@ -365,12 +393,14 @@ def main() -> None:
     p.add_argument("--wait", type=int, default=60,
                    help="seconds to wait for the top-left key press (Dygma's firmware)")
     sub.add_parser("info", help="print the bootloader's info block")
+    p = sub.add_parser("defaults", help="after Dygma's settings were erased: built-in keymap, lit LEDs")
+    p.add_argument("--backup", help="take the palette from this backup file")
     p = sub.add_parser("flash", help="write a sealed Wireless_neuron.bin")
     p.add_argument("image")
     args = parser.parse_args()
     try:
         {"status": cmd_status, "backup": cmd_backup, "bootloader": cmd_bootloader,
-         "info": cmd_info, "flash": cmd_flash}[args.command](args)
+         "info": cmd_info, "flash": cmd_flash, "defaults": cmd_defaults}[args.command](args)
     except serial.SerialException as e:
         hint = " (is Bazecor or another program holding the port? Quit it.)" if "busy" in str(e).lower() else ""
         sys.exit(f"serial port error: {e}{hint}")
