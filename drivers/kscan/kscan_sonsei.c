@@ -177,6 +177,7 @@ struct sonsei_data {
     atomic_t led_layer;
     uint8_t battery_level;
     uint8_t battery_status;
+    bool battery_first_seen;
 
     K_KERNEL_STACK_MEMBER(stack, 1536);
     struct k_thread thread;
@@ -426,6 +427,7 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
             const uint8_t saving = 0;
             queue_packet(data, CMD_BATTERY_SAVING, &saving, 1);
             send_leds(data);
+            data->battery_first_seen = false;
             data->side = SIDE_CONNECTED;
             LOG_INF("keyscanner connected (device %d)", device);
         }
@@ -459,6 +461,11 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
         send_led_mode(data);
         break;
     case CMD_BATTERY_LEVEL:
+        /* The first report after connecting reads 1%; the next one is real. */
+        if (!data->battery_first_seen) {
+            data->battery_first_seen = true;
+            break;
+        }
         if (size >= 1) {
             if (payload[0] != data->battery_level) {
                 LOG_INF("battery %d%%", payload[0]);
