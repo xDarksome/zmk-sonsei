@@ -43,14 +43,15 @@
         reset-gpios = <&gpio0 20 GPIO_ACTIVE_LOW>;
         rows = <5>;
         columns = <12>;
-        /* The owner's palette from Bazecor; base layer white, Fn layer blue. */
+        /* The owner's palette from Bazecor. Every layer uses entry 12 (black):
+         * the keys stay dark, as in the owner's Dygma setup. */
         led-palette = [
             ff ff ff  ff 00 00  ff ff 00  ff 6c 00
             ff c3 00  8a ff 00  bd 10 e0  90 13 fe
             00 76 ff  00 fe ea  ff 00 ff  d6 81 ff
             00 00 00  00 00 00  00 00 00  00 00 00
         ];
-        led-layer-colors = [00 08];
+        led-layer-colors = [0c];
         led-brightness = <100>;
     };
 
