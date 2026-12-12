@@ -15,10 +15,11 @@ config SONSEI_BOOTLOADER_TOUCH
       restarts. Dygma's bootloader then waits for Bazecor, which can write
       Dygma's firmware back.
 
+DT_COMPAT_DYGMA_SONSEI_KEYSCANNER := dygma,sonsei-keyscanner
+
 config KSCAN_DYGMA_SONSEI
     bool "Dygma Sonsei keyscanner over SPI"
-    default y
-    depends on DT_HAS_DYGMA_SONSEI_KEYSCANNER_ENABLED
+    default $(dt_compat_enabled,$(DT_COMPAT_DYGMA_SONSEI_KEYSCANNER))
     select SPI
     select SPI_SLAVE
     select GPIO

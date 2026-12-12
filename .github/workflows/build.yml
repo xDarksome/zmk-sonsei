@@ -57,6 +57,16 @@ jobs:
             -DZMK_CONFIG="$PWD/config" \
             -DZMK_EXTRA_MODULES="$PWD"
 
+      - name: Show the configuration of a failed build
+        if: failure()
+        run: |
+          for d in build build-logging; do
+            [ -f $d/zephyr/.config ] || continue
+            echo "== $d"
+            grep -E 'KSCAN|SPI|DYGMA|SONSEI' $d/zephyr/.config || true
+            grep -n -i 'dygma' $d/zephyr/include/generated/zephyr/devicetree_generated.h | head -5 || true
+          done
+
       # The same with USB logging: a second serial port carries ZMK's log,
       # with the keyscanner driver at debug level.
       - name: Build with logging
