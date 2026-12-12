@@ -185,7 +185,16 @@ def cmd_bootloader(args) -> None:
                      "Run `backup` first, then repeat with --yes.")
         with serial.Serial(path, 115200, timeout=0.1) as port:
             # Dygma's firmware ignores upgrade.neuron until upgrade.start has
-            # run and the top-left key has been pressed (Bazecor's "press Esc").
+            # run and the top-left key (row 0, column 0) has been pressed:
+            # Bazecor's "press Esc" step.
+            # As Bazecor does: make position 0 (the top-left key) a plain Esc,
+            # so that no Superkey or layer key on it swallows the press.
+            keymap = focus(port, "keymap.custom").split()
+            original = list(keymap)
+            if keymap and keymap[0] != "41":
+                log(f"setting keymap position 0 from {keymap[0]} to 41 (Esc)")
+                keymap[0] = "41"
+                focus(port, "keymap.custom " + " ".join(keymap), timeout=10)
             log("sending upgrade.start")
             focus(port, "upgrade.start", timeout=10)
             if not ready(port):
@@ -194,7 +203,10 @@ def cmd_bootloader(args) -> None:
                 while not ready(port):
                     if time.monotonic() > deadline:
                         focus(port, "upgrade.end")
-                        sys.exit("the top-left key was not pressed; nothing changed")
+                        if keymap != original:
+                            focus(port, "keymap.custom " + " ".join(original), timeout=10)
+                            log("restored keymap position 0")
+                        sys.exit("the top-left key press was not seen; nothing changed")
                     time.sleep(0.3)
             log("key pressed; sending upgrade.neuron")
             port.write(b"upgrade.neuron\n")
