@@ -100,3 +100,21 @@ Add a watchdog and restart-on-crash to test builds, so a bad image restarts inst
 - **Bootloader entry:** the 1200-baud touch works from both positions (1–20 s); flash.py waits up to 45 s.
 - **Bluetooth typing** works with the Mac paired as profile 0.
 - **On battery:** the keyboard keeps running when unplugged in the Bluetooth position.
+
+## Step 5: the owner's layout (320163b, plain build on the keyboard)
+
+- **Source:** the Dygma backup (Focus), decoded. Keycodes:
+  - Modifier flags 256/512/1024/2048/4096 (Ctrl/Alt/AltGr/Shift/Gui) on top of the HID code.
+  - Layer keys: LockLayer 17408+n, ShiftToLayer 17450+n, MoveToLayer 17492+n.
+  - Superkeys 53980+i, macros 53852+i, mouse keys 0x50xx.
+  - Battery key 54108, Bluetooth pairing key 54109.
+  - Macro steps: 5 = tap {flags, key}, 6/7/8 = keycode down/up/tap.
+- **Simplified port:**
+  - Dygma's Gui/Ctrl letter layers became holds that keep the modifier down, with small layers for the mode-switching macros; the Alt layer became Enter-hold Alt.
+  - Mode layers (MOUSE, MOUSE2, INSERT, GAME) sit below the held layers.
+- **Hold-taps:** all hold-preferred, without require-prior-idle, to match the superkeys.
+  - With balanced, releasing the thumb first gave the unmodified key.
+  - With require-prior-idle, rolling into the SYM thumb typed "doesnst".
+  - Modifiers use hold-while-undecided.
+- **LEDs:** off, as in the Dygma setup, except LED 52 red on GAME (`led-overrides`).
+- **Known:** in the USB switch position, ZMK can send to a quickly reconnecting Bluetooth host for about 0.25 s at boot, until USB is ready.
