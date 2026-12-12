@@ -10,8 +10,10 @@
  * turned off, as in Dygma's firmware, so no host stays connected over
  * Bluetooth.
  *
- * The preference is applied shortly after start and again once ZMK has
- * loaded its stored one, which would otherwise win.
+ * Bluetooth is turned off during system init, right after ZMK's BLE init
+ * (which runs at a lower priority) and before main() loads the bonds, so no
+ * host can connect first. The preference is applied shortly after start and
+ * again once ZMK has loaded its stored one, which would otherwise win.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -40,8 +42,6 @@ static const struct gpio_dt_spec ble_pin = GPIO_DT_SPEC_GET(SWITCH_NODE, ble_gpi
 static struct gpio_callback usb_cb;
 static struct gpio_callback ble_cb;
 
-static bool bluetooth_off;
-
 static void apply(struct k_work *work) {
     ARG_UNUSED(work);
     int usb = gpio_pin_get_dt(&usb_pin);
@@ -50,11 +50,6 @@ static void apply(struct k_work *work) {
     if (usb > 0 && ble <= 0) {
         LOG_INF("slide switch: USB");
         zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_USB);
-        if (!bluetooth_off) {
-            int err = bt_disable();
-            LOG_INF("Bluetooth off for the USB position: %d", err);
-            bluetooth_off = (err == 0);
-        }
     } else if (ble > 0 && usb <= 0) {
         LOG_INF("slide switch: Bluetooth");
         zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_BLE);
@@ -93,6 +88,13 @@ static int sonsei_slide_switch_init(void) {
     if (err) {
         LOG_ERR("slide switch setup failed: %d", err);
         return err;
+    }
+
+    /* Let the pull-ups settle, then decide about Bluetooth. */
+    k_busy_wait(1000);
+    if (gpio_pin_get_dt(&usb_pin) > 0 && gpio_pin_get_dt(&ble_pin) <= 0) {
+        err = bt_disable();
+        LOG_INF("Bluetooth off for the USB position: %d", err);
     }
     k_work_reschedule(&apply_work, K_MSEC(FIRST_APPLY_MS));
     k_work_reschedule(&apply_again_work, K_MSEC(SECOND_APPLY_MS));

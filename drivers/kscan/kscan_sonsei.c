@@ -111,6 +111,7 @@ enum device_id {
 #define HANDSHAKE_RETRY_MS 100
 #define SILENCE_TIMEOUT_MS 1000
 #define STATS_INTERVAL_MS 10000
+#define BATTERY_SETTLE_MS 3000
 #define QUEUE_DEPTH 16
 #define TX_QUEUE_DEPTH 48
 
@@ -177,7 +178,7 @@ struct sonsei_data {
     atomic_t led_layer;
     uint8_t battery_level;
     uint8_t battery_status;
-    bool battery_first_seen;
+    int64_t connected_at;
 
     K_KERNEL_STACK_MEMBER(stack, 1536);
     struct k_thread thread;
@@ -427,7 +428,7 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
             const uint8_t saving = 0;
             queue_packet(data, CMD_BATTERY_SAVING, &saving, 1);
             send_leds(data);
-            data->battery_first_seen = false;
+            data->connected_at = k_uptime_get();
             data->side = SIDE_CONNECTED;
             LOG_INF("keyscanner connected (device %d)", device);
         }
@@ -461,9 +462,8 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
         send_led_mode(data);
         break;
     case CMD_BATTERY_LEVEL:
-        /* The first report after connecting reads 1%; the next one is real. */
-        if (!data->battery_first_seen) {
-            data->battery_first_seen = true;
+        /* The keyscanner's first reports after connecting read about 1%. */
+        if (k_uptime_get() - data->connected_at < BATTERY_SETTLE_MS) {
             break;
         }
         if (size >= 1) {
