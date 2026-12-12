@@ -5,8 +5,16 @@
 /*
  * Mouse keys modelled on Dygma's MouseKeys plugin: the pointer moves at a
  * constant speed, two held directions move along the diagonal at the same
- * speed (each axis x99/140), Shift is read on every movement rather than on
- * key press, and scrolling steps at once on press, then every period.
+ * speed (each axis x99/140), the speed modifier is read on every movement
+ * rather than on key press, and scrolling steps at once on press, then every
+ * period.
+ *
+ * With CONFIG_ZMK_POINTING_SMOOTH_SCROLLING, hosts that set the HID
+ * resolution multiplier (Linux, Windows) get smooth scrolling: fractions of a
+ * detent every tick, at the same rate, and at least one detent per press.
+ * Hosts that never set it (macOS) keep whole detents. ZMK assumes the
+ * multiplier is set until told otherwise, so the host's report is watched
+ * here (by wrapping zmk_pointing_resolution_multipliers_process_report).
  */
 
 #define DT_DRV_COMPAT dygma_behavior_mouse_keys
@@ -20,7 +28,16 @@
 #include <dt-bindings/sonsei/mouse_keys.h>
 #include <dt-bindings/zmk/modifiers.h>
 #include <zmk/behavior.h>
+#include <zmk/endpoints.h>
+#include <zmk/event_manager.h>
 #include <zmk/hid.h>
+
+#if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
+#include <zmk/pointing/resolution_multipliers.h>
+#if IS_ENABLED(CONFIG_ZMK_USB)
+#include <zmk/events/usb_conn_state_changed.h>
+#endif
+#endif
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -28,8 +45,10 @@ enum { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT, DIRS };
 
 struct mouse_keys_config {
     uint16_t tick_ms;
+    uint16_t tick_ms_usb;
     uint16_t speed[2];
-    uint16_t shift_percent[2];
+    uint16_t mod_percent[2];
+    bool shift_mod;
     uint16_t wheel_period_ms;
     uint16_t wheel_steps[2];
 };
@@ -40,18 +59,77 @@ struct mouse_keys_data {
     /* Held keys, by direction and by alt. */
     uint8_t move_held[DIRS][2];
     uint8_t wheel_held[DIRS][2];
+    uint8_t mod_held;
     /* The scroll key in effect: the last one pressed that is still held. */
     int8_t wheel_dir;
     bool wheel_alt;
-    float rem_x, rem_y;
+    /* Smooth scrolling: units per detent for this press (0: whole detents), units sent. */
+    uint8_t wheel_units;
+    int32_t wheel_sent;
+    float rem_x, rem_y, rem_wheel;
     int32_t wheel_rem;
     int64_t next_move, next_wheel;
+    /* When the last movement / smooth scroll step was made. */
+    int64_t last_move, last_wheel;
 };
 
 struct rel_event {
     uint16_t code;
     int32_t value;
 };
+
+#if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
+
+/* Endpoints whose host has set the resolution multipliers since it connected. */
+static bool host_set_multiplier[ZMK_ENDPOINT_COUNT];
+
+void __real_zmk_pointing_resolution_multipliers_process_report(
+    struct zmk_hid_mouse_resolution_feature_report_body *report,
+    struct zmk_endpoint_instance endpoint);
+
+void __wrap_zmk_pointing_resolution_multipliers_process_report(
+    struct zmk_hid_mouse_resolution_feature_report_body *report,
+    struct zmk_endpoint_instance endpoint) {
+    host_set_multiplier[zmk_endpoint_instance_to_index(endpoint)] = true;
+    __real_zmk_pointing_resolution_multipliers_process_report(report, endpoint);
+}
+
+/* Units per wheel detent on the current host, or 0 to send whole detents. */
+static uint8_t wheel_units(int dir) {
+    struct zmk_endpoint_instance endpoint = zmk_endpoint_get_selected();
+
+    if (!host_set_multiplier[zmk_endpoint_instance_to_index(endpoint)]) {
+        return 0;
+    }
+
+    struct zmk_pointing_resolution_multipliers m =
+        zmk_pointing_resolution_multipliers_get_profile(endpoint);
+    uint8_t res = (dir == DIR_UP || dir == DIR_DOWN) ? m.wheel : m.hor_wheel;
+
+    /* ZMK's input listener only passes values through unchanged at 15. */
+    return res == 15 ? 16 : 0;
+}
+
+#if IS_ENABLED(CONFIG_ZMK_USB)
+static int usb_listener(const zmk_event_t *eh) {
+    const struct zmk_usb_conn_state_changed *ev = as_zmk_usb_conn_state_changed(eh);
+
+    if (ev && ev->conn_state != ZMK_USB_CONN_HID) {
+        struct zmk_endpoint_instance usb = {.transport = ZMK_TRANSPORT_USB};
+        host_set_multiplier[zmk_endpoint_instance_to_index(usb)] = false;
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(behavior_mouse_keys, usb_listener);
+ZMK_SUBSCRIPTION(behavior_mouse_keys, zmk_usb_conn_state_changed);
+#endif
+
+#else
+
+static uint8_t wheel_units(int dir) { return 0; }
+
+#endif
 
 static int param_dir(uint32_t param) {
     for (int dir = 0; dir < DIRS; dir++) {
@@ -82,9 +160,65 @@ static bool moving_alt(const struct mouse_keys_data *data) {
     return false;
 }
 
-static uint16_t percent(const struct mouse_keys_config *cfg, bool alt) {
-    bool shift = zmk_hid_get_explicit_mods() & (MOD_LSFT | MOD_RSFT);
-    return shift ? cfg->shift_percent[alt] : 100;
+static uint16_t tick_ms(const struct mouse_keys_config *cfg) {
+    return zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_USB ? cfg->tick_ms_usb
+                                                                      : cfg->tick_ms;
+}
+
+static uint16_t percent(const struct mouse_keys_config *cfg, const struct mouse_keys_data *data,
+                        bool alt) {
+    bool mod = data->mod_held ||
+               (cfg->shift_mod && (zmk_hid_get_explicit_mods() & (MOD_LSFT | MOD_RSFT)));
+    return mod ? cfg->mod_percent[alt] : 100;
+}
+
+static struct rel_event wheel_event(int dir, int32_t steps) {
+    switch (dir) {
+    case DIR_UP:
+        return (struct rel_event){INPUT_REL_WHEEL, steps};
+    case DIR_DOWN:
+        return (struct rel_event){INPUT_REL_WHEEL, -steps};
+    case DIR_LEFT:
+        return (struct rel_event){INPUT_REL_HWHEEL, -steps};
+    default:
+        return (struct rel_event){INPUT_REL_HWHEEL, steps};
+    }
+}
+
+/*
+ * Time since the last step: what the step covers, so late work doesn't slow
+ * the pointer. Capped, so a long stall doesn't make it jump.
+ */
+static int64_t elapsed(int64_t *last, int64_t now, uint16_t tick) {
+    int64_t dt = MIN(now - *last, 4 * tick);
+    *last = now;
+    return dt;
+}
+
+static void report(const struct device *dev, const struct rel_event *events, int count) {
+    for (int i = 0; i < count; i++) {
+        input_report_rel(dev, events[i].code, CLAMP(events[i].value, INT16_MIN, INT16_MAX),
+                         i == count - 1, K_NO_WAIT);
+    }
+}
+
+static void start_wheel(struct mouse_keys_data *data, int dir, bool alt, int64_t now) {
+    data->wheel_dir = dir;
+    data->wheel_alt = alt;
+    data->wheel_units = wheel_units(dir);
+    data->wheel_sent = 0;
+    data->wheel_rem = 0;
+    data->rem_wheel = 0;
+    data->next_wheel = now;
+    data->last_wheel = now;
+}
+
+/* Smooth scrolling: a press scrolls at least one detent, even if let go at once. */
+static void finish_wheel(const struct device *dev, struct mouse_keys_data *data) {
+    if (data->wheel_units && data->wheel_sent < data->wheel_units) {
+        struct rel_event ev = wheel_event(data->wheel_dir, data->wheel_units - data->wheel_sent);
+        report(dev, &ev, 1);
+    }
 }
 
 static void schedule(struct mouse_keys_data *data, int64_t now) {
@@ -112,14 +246,16 @@ static void mouse_keys_work(struct k_work *work) {
     const struct device *dev = data->dev;
     const struct mouse_keys_config *cfg = dev->config;
     int64_t now = k_uptime_get();
-    struct rel_event events[4];
+    uint16_t tick = tick_ms(cfg);
+    struct rel_event events[3];
     int count = 0;
 
     if (moving(data) && now >= data->next_move) {
         bool alt = moving_alt(data);
         int dx = held(data->move_held[DIR_RIGHT]) - held(data->move_held[DIR_LEFT]);
         int dy = held(data->move_held[DIR_DOWN]) - held(data->move_held[DIR_UP]);
-        float step = (float)cfg->speed[alt] * percent(cfg, alt) / 100 * cfg->tick_ms / 1000;
+        float step = (float)cfg->speed[alt] * percent(cfg, data, alt) / 100 *
+                     elapsed(&data->last_move, now, tick) / 1000;
 
         if (dx && dy) {
             step = step * 99 / 140;
@@ -139,43 +275,38 @@ static void mouse_keys_work(struct k_work *work) {
             events[count++] = (struct rel_event){INPUT_REL_Y, py};
         }
 
-        data->next_move += cfg->tick_ms;
+        data->next_move += tick;
         if (data->next_move <= now) {
-            data->next_move = now + cfg->tick_ms;
+            data->next_move = now + tick;
         }
     }
 
     if (data->wheel_dir >= 0 && now >= data->next_wheel) {
         bool alt = data->wheel_alt;
-        int32_t amount = cfg->wheel_steps[alt] * percent(cfg, alt) + data->wheel_rem;
-        int32_t steps = amount / 100;
+        int32_t steps;
 
-        data->wheel_rem = amount - steps * 100;
-        data->next_wheel = now + cfg->wheel_period_ms;
+        if (data->wheel_units) {
+            /* Detents per second, in units, spread over ticks. */
+            data->rem_wheel += (float)cfg->wheel_steps[alt] * percent(cfg, data, alt) / 100 *
+                               data->wheel_units * elapsed(&data->last_wheel, now, tick) /
+                               cfg->wheel_period_ms;
+            steps = (int32_t)data->rem_wheel;
+            data->rem_wheel -= steps;
+            data->next_wheel = now + tick;
+        } else {
+            int32_t amount = cfg->wheel_steps[alt] * percent(cfg, data, alt) + data->wheel_rem;
+            steps = amount / 100;
+            data->wheel_rem = amount - steps * 100;
+            data->next_wheel = now + cfg->wheel_period_ms;
+        }
 
         if (steps) {
-            switch (data->wheel_dir) {
-            case DIR_UP:
-                events[count++] = (struct rel_event){INPUT_REL_WHEEL, steps};
-                break;
-            case DIR_DOWN:
-                events[count++] = (struct rel_event){INPUT_REL_WHEEL, -steps};
-                break;
-            case DIR_LEFT:
-                events[count++] = (struct rel_event){INPUT_REL_HWHEEL, -steps};
-                break;
-            case DIR_RIGHT:
-                events[count++] = (struct rel_event){INPUT_REL_HWHEEL, steps};
-                break;
-            }
+            data->wheel_sent += steps;
+            events[count++] = wheel_event(data->wheel_dir, steps);
         }
     }
 
-    for (int i = 0; i < count; i++) {
-        input_report_rel(dev, events[i].code, CLAMP(events[i].value, INT16_MIN, INT16_MAX),
-                         i == count - 1, K_NO_WAIT);
-    }
-
+    report(dev, events, count);
     schedule(data, now);
 }
 
@@ -188,21 +319,26 @@ static int on_pressed(struct zmk_behavior_binding *binding,
     bool alt = binding->param1 & MK_ALT;
     int64_t now = k_uptime_get();
 
+    if (binding->param1 & MK_MOD) {
+        data->mod_held++;
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     if (dir < 0) {
         return -EINVAL;
     }
 
     if (binding->param1 & MK_WHEEL) {
+        if (data->wheel_dir >= 0) {
+            finish_wheel(dev, data);
+        }
         data->wheel_held[dir][alt]++;
-        data->wheel_dir = dir;
-        data->wheel_alt = alt;
-        data->wheel_rem = 0;
-        data->next_wheel = now;
+        start_wheel(data, dir, alt, now);
     } else {
         if (!moving(data)) {
             data->rem_x = 0;
             data->rem_y = 0;
-            data->next_move = now + cfg->tick_ms;
+            data->last_move = now;
+            data->next_move = now + tick_ms(cfg);
         }
         data->move_held[dir][alt]++;
     }
@@ -217,7 +353,14 @@ static int on_released(struct zmk_behavior_binding *binding,
     struct mouse_keys_data *data = dev->data;
     int dir = param_dir(binding->param1);
     bool alt = binding->param1 & MK_ALT;
+    int64_t now = k_uptime_get();
 
+    if (binding->param1 & MK_MOD) {
+        if (data->mod_held) {
+            data->mod_held--;
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     if (dir < 0) {
         return -EINVAL;
     }
@@ -227,13 +370,13 @@ static int on_released(struct zmk_behavior_binding *binding,
             data->wheel_held[dir][alt]--;
         }
         if (dir == data->wheel_dir && alt == data->wheel_alt && !data->wheel_held[dir][alt]) {
+            finish_wheel(dev, data);
             /* Fall back to another scroll key still held, if any. */
             data->wheel_dir = -1;
             for (int d = 0; d < DIRS && data->wheel_dir < 0; d++) {
                 for (int a = 0; a < 2; a++) {
                     if (data->wheel_held[d][a]) {
-                        data->wheel_dir = d;
-                        data->wheel_alt = a;
+                        start_wheel(data, d, a, now);
                         break;
                     }
                 }
@@ -243,7 +386,7 @@ static int on_released(struct zmk_behavior_binding *binding,
         data->move_held[dir][alt]--;
     }
 
-    schedule(data, k_uptime_get());
+    schedule(data, now);
     return ZMK_BEHAVIOR_OPAQUE;
 }
 
@@ -265,9 +408,11 @@ static const struct behavior_driver_api mouse_keys_api = {
     static struct mouse_keys_data mouse_keys_data_##n;                                             \
     static const struct mouse_keys_config mouse_keys_config_##n = {                                \
         .tick_ms = DT_INST_PROP(n, tick_ms),                                                       \
+        .tick_ms_usb = DT_INST_PROP_OR(n, tick_ms_usb, DT_INST_PROP(n, tick_ms)),                  \
         .speed = {DT_INST_PROP(n, speed), DT_INST_PROP_OR(n, speed_alt, DT_INST_PROP(n, speed))},  \
-        .shift_percent = {DT_INST_PROP(n, shift_percent),                                          \
-                          DT_INST_PROP_OR(n, shift_percent_alt, DT_INST_PROP(n, shift_percent))},  \
+        .mod_percent = {DT_INST_PROP(n, mod_percent),                                              \
+                        DT_INST_PROP_OR(n, mod_percent_alt, DT_INST_PROP(n, mod_percent))},        \
+        .shift_mod = DT_INST_PROP(n, shift_mod),                                                   \
         .wheel_period_ms = DT_INST_PROP(n, wheel_period_ms),                                       \
         .wheel_steps = {DT_INST_PROP(n, wheel_steps),                                              \
                         DT_INST_PROP_OR(n, wheel_steps_alt, DT_INST_PROP(n, wheel_steps))},        \

@@ -2,10 +2,12 @@
 
 description: |
   Mouse keys that work like Dygma's firmware: constant speed, diagonals as
-  fast as straight lines, and Shift changing the speed at any time while the
-  keys are held. The parameter is a direction from
+  fast as straight lines, and a speed modifier that applies at any time
+  while the keys are held. The parameter is a direction from
   <dt-bindings/sonsei/mouse_keys.h>, with MK_WHEEL to scroll and MK_ALT for
-  the -alt speeds. Point a zmk,input-listener at the node.
+  the -alt speeds, or MK_MOD for the speed modifier key. Point a
+  zmk,input-listener at the node. With CONFIG_ZMK_POINTING_SMOOTH_SCROLLING,
+  hosts that set the HID resolution multiplier scroll smoothly.
 
 compatible: "dygma,behavior-mouse-keys"
 
@@ -15,7 +17,10 @@ properties:
   tick-ms:
     type: int
     default: 8
-    description: Time between pointer movements.
+    description: Time between pointer movements (and smooth scroll steps).
+  tick-ms-usb:
+    type: int
+    description: tick-ms over USB. Defaults to tick-ms.
   speed:
     type: int
     required: true
@@ -23,13 +28,16 @@ properties:
   speed-alt:
     type: int
     description: Pointer speed of MK_ALT keys. Defaults to speed.
-  shift-percent:
+  mod-percent:
     type: int
     default: 100
-    description: Speed and scrolling while Shift is held, in percent.
-  shift-percent-alt:
+    description: Speed and scrolling while the MK_MOD key is held, in percent.
+  mod-percent-alt:
     type: int
-    description: shift-percent for MK_ALT keys. Defaults to shift-percent.
+    description: mod-percent for MK_ALT keys. Defaults to mod-percent.
+  shift-mod:
+    type: boolean
+    description: Shift also acts as the speed modifier.
   wheel-period-ms:
     type: int
     default: 100

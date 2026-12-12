@@ -21,3 +21,8 @@ zephyr_include_directories(include)
 if(CONFIG_DYGMA_BEHAVIOR_MOUSE_KEYS)
   target_sources(app PRIVATE src/behaviors/behavior_mouse_keys.c)
 endif()
+
+# The mouse keys watch the host's HID resolution multipliers report.
+if(CONFIG_DYGMA_BEHAVIOR_MOUSE_KEYS AND CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
+  zephyr_ld_options(-Wl,--wrap=zmk_pointing_resolution_multipliers_process_report)
+endif()

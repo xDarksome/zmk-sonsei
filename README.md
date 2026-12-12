@@ -82,8 +82,9 @@ ZMK's `&mmv` and `&msc` work per key and per axis. `dygma,behavior-mouse-keys` w
 
 - The pointer moves at a constant speed.
 - Two held directions move along the diagonal at the same speed.
-- Shift changes the speed at any time while you hold the keys.
+- A speed modifier key (`MK_MOD`) changes the speed at any time while you hold the keys, without sending anything to the computer. Shift can do the same (`shift-mod`).
 - Scrolling steps once on press, then once every period.
+- With `CONFIG_ZMK_POINTING_SMOOTH_SCROLLING=y`, hosts that set the HID resolution multiplier (Linux, Windows) scroll smoothly at the same rate, at least one detent per press. Hosts that don't (macOS) keep whole detents.
 
 It needs `CONFIG_ZMK_POINTING=y`. Add it to your keymap:
 
@@ -95,10 +96,11 @@ It needs `CONFIG_ZMK_POINTING=y`. Add it to your keymap:
         mk: mouse_keys {
             compatible = "dygma,behavior-mouse-keys";
             #binding-cells = <1>;
+            tick-ms-usb = <2>;          /* move every 2 ms over USB, 8 ms otherwise */
             speed = <313>;              /* px/s: Dygma speed 10 at 2 ms */
             speed-alt = <938>;          /* MK_ALT keys */
-            shift-percent = <50>;       /* speed and scrolling with Shift */
-            shift-percent-alt = <300>;
+            mod-percent = <50>;         /* speed and scrolling with MK_MOD held */
+            mod-percent-alt = <300>;
             wheel-period-ms = <100>;
             wheel-steps = <1>;
             wheel-steps-alt = <3>;
@@ -112,7 +114,7 @@ It needs `CONFIG_ZMK_POINTING=y`. Add it to your keymap:
 };
 ```
 
-Then bind `&mk MK_UP`, `&mk MK_SCRL_DOWN` or `&mk (MK_LEFT | MK_ALT)`. [dygma,behavior-mouse-keys.yaml](dts/bindings/behaviors/dygma,behavior-mouse-keys.yaml) lists the properties.
+Then bind `&mk MK_UP`, `&mk MK_SCRL_DOWN`, `&mk (MK_LEFT | MK_ALT)` or `&mk MK_MOD`. [dygma,behavior-mouse-keys.yaml](dts/bindings/behaviors/dygma,behavior-mouse-keys.yaml) lists the properties.
 
 ## Flashing
 
