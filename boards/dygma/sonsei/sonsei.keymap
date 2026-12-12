@@ -3,7 +3,7 @@
  * of 2026-12-12) and simplified.
  *
  * Base is Engram with tap/hold thumbs. Modes are layers switched with &to:
- * MOUSE ("normal" mode: mouse keys and editing), INSERT (typing, with Esc
+ * MOUSE ("normal" mode: mouse keys and editing), INS_MODE (typing, with Esc
  * and Enter thumbs that return to MOUSE), MOUSE2 (mouse keys reached from
  * BASE), GAME. Held layers sit above the modes so that they always win:
  * NAV, SYM, GAME2, and the Gui and Ctrl layers, which hold their modifier
@@ -29,7 +29,7 @@
 #define BASE 0
 #define MOUSE 1
 #define MOUSE2 2
-#define INSERT 3
+#define INS_MODE 3
 #define GAME 4
 #define GAME2 5
 #define NAV 6
@@ -75,20 +75,20 @@
         CHORD_TO(m_gx, LG(X), BASE)
         CHORD_TO(m_gj, LG(J), BASE)
         CHORD_TO(m_gk, LG(K), MOUSE)
-        CHORD_TO(m_gc, LG(C), INSERT)
+        CHORD_TO(m_gc, LG(C), INS_MODE)
 
-        /* Tabs: new tab and find go to INSERT, close tab back to MOUSE. */
-        CHORD_TO(m_ct, LC(T), INSERT)
+        /* Tabs: new tab and find go to INS_MODE, close tab back to MOUSE. */
+        CHORD_TO(m_ct, LC(T), INS_MODE)
         CHORD_TO(m_cw, LC(W), MOUSE)
-        CHORD_TO(m_cf, LC(F), INSERT)
+        CHORD_TO(m_cf, LC(F), INS_MODE)
 
-        /* Leaving INSERT. */
+        /* Leaving INS_MODE. */
         CHORD_TO(m_esc, ESC, MOUSE)
         CHORD_TO(m_ent, RET, MOUSE)
 
-        /* Click into INSERT. */
+        /* Click into INS_MODE. */
         ZMK_MACRO(m_click, wait-ms = <0>; tap-ms = <20>;
-                  bindings = <&macro_tap &to INSERT &mkp LCLK>;)
+                  bindings = <&macro_tap &to INS_MODE &mkp LCLK>;)
     };
 
     behaviors {
@@ -142,7 +142,7 @@
             bindings = <&ctl_hold>, <&kp>;
         };
 
-        /* INSERT thumbs: tap leaves INSERT, hold is SYM / Alt. */
+        /* INS_MODE thumbs: tap leaves INS_MODE, hold is SYM / Alt. */
         hl_esc: hold_layer_esc {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
@@ -182,7 +182,7 @@
             bindings = <
     &trans &trans           &trans        &trans        &trans        &trans        &trans     &trans         &trans        &trans        &trans        &trans
     &trans &msc FS_LEFT     &msc FS_UP    &mmv F_UP     &msc FS_DOWN  &msc FS_RIGHT &msc SCRL_LEFT &msc SCRL_DOWN &mmv MOVE_UP &msc SCRL_UP &msc SCRL_RIGHT &trans
-    &trans &to INSERT       &mmv F_LEFT   &mmv F_DOWN   &mmv F_RIGHT  &kp SPACE     &kp ESC    &mmv MOVE_LEFT &mmv MOVE_DOWN &mmv MOVE_RIGHT &m_click   &trans
+    &trans &to INS_MODE       &mmv F_LEFT   &mmv F_DOWN   &mmv F_RIGHT  &kp SPACE     &kp ESC    &mmv MOVE_LEFT &mmv MOVE_DOWN &mmv MOVE_RIGHT &m_click   &trans
     &trans &kp LC(Z)        &kp LC(X)     &kp LC(C)     &kp LC(V)     &none         &none      &mkp MB4       &mkp MCLK     &mkp MB5      &mkp RCLK     &trans
     &trans &hsupm 0 TAB     &kp LSHFT     &trans        &trans        &trans        &trans     &trans         &hctl 0 BSPC  &mkp LCLK     &trans        &trans
             >;
@@ -254,7 +254,7 @@
             >;
         };
 
-        /* Gui held, from BASE or INSERT: the letters fall through. */
+        /* Gui held, from BASE or INS_MODE: the letters fall through. */
         super {
             display-name = "Gui";
             bindings = <
