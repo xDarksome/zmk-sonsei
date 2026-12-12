@@ -19,8 +19,7 @@
  * 200 ms; modifiers are held while a hold-tap is undecided (the "speculative
  * hold" the Dygma firmware was set up with). All holds are hold-preferred:
  * another key pressed while the hold-tap is down gets the layer or modifier,
- * whatever the release order; a hold-tap pressed within 125 ms of the
- * previous key is a tap.
+ * whatever the release order, as with the Dygma superkeys.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -100,7 +99,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             hold-while-undecided;
@@ -112,7 +110,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&mo>, <&kp>;
@@ -123,7 +120,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&sup_hold>, <&kp>;
@@ -133,7 +129,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&supm_hold>, <&kp>;
@@ -144,7 +139,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&ctl_hold>, <&kp>;
@@ -155,7 +149,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&mo>, <&m_esc>;
@@ -165,7 +158,6 @@
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "hold-preferred";
-            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             hold-while-undecided;
