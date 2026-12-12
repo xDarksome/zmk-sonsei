@@ -178,8 +178,8 @@ def cmd_bootloader(args) -> None:
         if not args.yes:
             sys.exit("Dygma's firmware erases its settings when it enters the bootloader.\n"
                      "Run `backup` first, then repeat with --yes.")
-        log("sending upgrade.neuron")
         with serial.Serial(path, 115200, timeout=0.5) as port:
+            log("sending upgrade.neuron")
             port.write(b"upgrade.neuron\n")
             port.flush()
     elif state == "zmk":
@@ -332,8 +332,12 @@ def main() -> None:
     p = sub.add_parser("flash", help="write a sealed Wireless_neuron.bin")
     p.add_argument("image")
     args = parser.parse_args()
-    {"status": cmd_status, "backup": cmd_backup, "bootloader": cmd_bootloader,
-     "info": cmd_info, "flash": cmd_flash}[args.command](args)
+    try:
+        {"status": cmd_status, "backup": cmd_backup, "bootloader": cmd_bootloader,
+         "info": cmd_info, "flash": cmd_flash}[args.command](args)
+    except serial.SerialException as e:
+        hint = " (is Bazecor or another program holding the port? Quit it.)" if "busy" in str(e).lower() else ""
+        sys.exit(f"serial port error: {e}{hint}")
 
 
 if __name__ == "__main__":
