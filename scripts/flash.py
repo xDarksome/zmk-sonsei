@@ -57,15 +57,36 @@ DEVICE_SONSEI = 0x4F535944  # "DYSO"
 BLOCK = 4096
 ACK = 0x41
 
-# Focus commands read for a backup: read-only when sent without arguments.
-BACKUP_PREFIXES = (
-    "version", "hardware.", "keymap.", "superkeys.", "macros.", "palette",
-    "colormap.", "led.brightness", "led.mode", "idleleds.", "mouse.", "qukeys.",
-    "settings.", "wireless.battery", "wireless.rf.channelHop", "wireless.bluetooth.",
-)
-# Never sent by `backup`, whatever the help list says.
+# Focus commands read for a backup. Each is a read when sent without
+# arguments. Exact names, plus two families made only of setting getters;
+# anything else on the `help` list is left alone.
+BACKUP_READS = {
+    "version", "hardware.version", "hardware.side_power", "hardware.side_ver",
+    "hardware.keyscanInterval", "hardware.firmware", "hardware.chip_id", "hardware.chip_info",
+    "keymap.custom", "keymap.default", "keymap.onlyCustom",
+    "superkeys.map", "superkeys.waitfor", "superkeys.timeout", "superkeys.repeat",
+    "superkeys.holdstart", "superkeys.overlap",
+    "macros.map", "macros.memory",
+    "palette", "colormap.map",
+    "led.mode", "led.brightness", "led.brightnessUG", "led.brightness.wireless",
+    "led.brightnessUG.wireless",
+    "idleleds.true_sleep", "idleleds.true_sleep_time", "idleleds.time_limit",
+    "idleleds.wireless",
+    "wireless.battery.left.level", "wireless.battery.right.level",
+    "wireless.battery.left.status", "wireless.battery.right.status",
+    "wireless.battery.savingMode",
+}
+BACKUP_READ_FAMILIES = ("qukeys.", "mouse.")
+# Never sent by `backup`, even if a name above matches.
 BACKUP_NEVER = ("upgrade", "reset", "erase", "factory", "reboot", "bootloader",
-                "flash", "clear", "unpair", "deleteAll", "pair")
+                "flash", "clear", "unpair", "deleteAll", "pair", "trigger",
+                "activate", "moveTo", "fade")
+
+
+def backup_reads(command: str) -> bool:
+    if any(word in command for word in BACKUP_NEVER):
+        return False
+    return command in BACKUP_READS or command.startswith(BACKUP_READ_FAMILIES)
 
 
 def log(msg: str) -> None:
@@ -121,7 +142,7 @@ def cmd_backup(args) -> None:
         commands = focus(port, "help").split()
         values = {}
         for c in commands:
-            if not c.startswith(BACKUP_PREFIXES) or any(w in c for w in BACKUP_NEVER):
+            if not backup_reads(c):
                 continue
             try:
                 values[c] = focus(port, c)
