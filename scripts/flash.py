@@ -13,7 +13,8 @@ Run with uv so that pyserial is available:
 The keyboard is in one of three states, told apart by its USB ID:
 
     35ef:0031  Dygma's firmware. Speaks Focus (text commands at 115200 baud).
-               `upgrade.neuron` restarts it into the bootloader. Dygma's
+               `upgrade.start`, a press of the top-left key, then
+               `upgrade.neuron` restart it into the bootloader. Dygma's
                firmware erases its settings first, so run `backup` before.
     1d50:615e  ZMK (zmk-sonsei). A 1200-baud touch restarts it into the
                bootloader.
@@ -169,6 +170,10 @@ def cmd_status(args) -> None:
                 log(f"{c}: {focus(port, c)}")
 
 
+def ready(port: serial.Serial) -> bool:
+    return focus(port, "upgrade.isReady").strip().lower() in ("1", "true")
+
+
 def cmd_bootloader(args) -> None:
     state, path = find()
     if state == "bootloader":
@@ -178,10 +183,23 @@ def cmd_bootloader(args) -> None:
         if not args.yes:
             sys.exit("Dygma's firmware erases its settings when it enters the bootloader.\n"
                      "Run `backup` first, then repeat with --yes.")
-        with serial.Serial(path, 115200, timeout=0.5) as port:
-            log("sending upgrade.neuron")
+        with serial.Serial(path, 115200, timeout=0.1) as port:
+            # Dygma's firmware ignores upgrade.neuron until upgrade.start has
+            # run and the top-left key has been pressed (Bazecor's "press Esc").
+            log("sending upgrade.start")
+            focus(port, "upgrade.start", timeout=10)
+            if not ready(port):
+                log(f"PRESS THE TOP-LEFT KEY on the keyboard now (waiting {args.wait} s)")
+                deadline = time.monotonic() + args.wait
+                while not ready(port):
+                    if time.monotonic() > deadline:
+                        focus(port, "upgrade.end")
+                        sys.exit("the top-left key was not pressed; nothing changed")
+                    time.sleep(0.3)
+            log("key pressed; sending upgrade.neuron")
             port.write(b"upgrade.neuron\n")
             port.flush()
+            time.sleep(1)  # let it act before closing the port drops DTR
     elif state == "zmk":
         log("1200-baud touch")
         port = serial.Serial()
@@ -328,6 +346,8 @@ def main() -> None:
     p = sub.add_parser("bootloader", help="restart into Dygma's bootloader")
     p.add_argument("--yes", action="store_true",
                    help="from Dygma's firmware, accept that its settings are erased")
+    p.add_argument("--wait", type=int, default=60,
+                   help="seconds to wait for the top-left key press (Dygma's firmware)")
     sub.add_parser("info", help="print the bootloader's info block")
     p = sub.add_parser("flash", help="write a sealed Wireless_neuron.bin")
     p.add_argument("image")
