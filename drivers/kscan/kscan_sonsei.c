@@ -26,6 +26,12 @@
  * Keys: HAS_KEYS carries 5 little-endian uint16 row bitmaps; bit c of row r
  * is the key at row r, column c.
  *
+ * The link layer runs in the SPIS interrupt and re-arms the peripheral at
+ * once, as Dygma's firmware does: a transfer that finds the slave unarmed
+ * reads 0xFF and makes the keyscanner resend. Packets go to and from a
+ * thread through message queues. Uses nrfx SPIS1 directly; the spi1 node
+ * stays disabled so that Zephyr's SPI driver leaves it alone.
+ *
  * SPDX-License-Identifier: MIT
  */
 
@@ -33,15 +39,19 @@
 
 #include <string.h>
 
+#include <nrfx_spis.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/kscan.h>
-#include <zephyr/drivers/spi.h>
+#include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 
 LOG_MODULE_REGISTER(sonsei_kscan, CONFIG_KSCAN_LOG_LEVEL);
+
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1, "one keyscanner, on SPIS1");
 
 /* Link layer message types. */
 #define LINK_SEND_START 0x01
@@ -62,7 +72,6 @@ LOG_MODULE_REGISTER(sonsei_kscan, CONFIG_KSCAN_LOG_LEVEL);
 enum command {
     CMD_IS_ALIVE = 1,
     CMD_CONNECTED = 2,
-    CMD_DISCONNECTED = 3,
     CMD_HAS_KEYS = 10,
     CMD_CONFIGURATION = 51,
     CMD_HOST_CONNECTION = 52,
@@ -78,7 +87,8 @@ enum device_id {
 #define ROWS_MAX 5
 #define HANDSHAKE_RETRY_MS 100
 #define SILENCE_TIMEOUT_MS 1000
-#define TX_QUEUE_DEPTH 16
+#define STATS_INTERVAL_MS 10000
+#define QUEUE_DEPTH 16
 
 enum link_state { LINK_LISTENING, LINK_RECEIVING, LINK_SENDING };
 enum side_state { SIDE_DISCONNECTED, SIDE_WAITING, SIDE_CONNECTED };
@@ -88,10 +98,21 @@ struct packet {
 };
 
 struct sonsei_config {
-    const struct device *spi;
     struct gpio_dt_spec reset;
+    uint32_t sck, mosi, miso, csn;
     uint8_t rows;
     uint8_t columns;
+};
+
+struct stats {
+    atomic_t transfers;
+    atomic_t short_transfers;
+    atomic_t link_errors;
+    atomic_t rx_packets;
+    atomic_t rx_dropped;
+    atomic_t tx_packets;
+    atomic_t tx_dropped;
+    atomic_t bad_packets;
 };
 
 struct sonsei_data {
@@ -99,26 +120,30 @@ struct sonsei_data {
     kscan_callback_t callback;
     bool enabled;
 
-    struct spi_config spi_cfg;
+    /* Interrupt side. */
     uint8_t tx[LINK_MESSAGE_MAX];
     uint8_t rx[LINK_MESSAGE_MAX];
     size_t tx_len;
     enum link_state link;
+    atomic_t last_transfer_ms;
 
-    struct k_msgq queue;
-    char queue_buf[TX_QUEUE_DEPTH * sizeof(struct packet)];
+    struct k_msgq rx_queue;
+    char rx_queue_buf[QUEUE_DEPTH * sizeof(struct packet)];
+    struct k_msgq tx_queue;
+    char tx_queue_buf[QUEUE_DEPTH * sizeof(struct packet)];
 
+    /* Thread side. */
     enum side_state side;
     int64_t is_alive_at;
-
-    struct k_mutex keys_lock;
+    bool link_alive;
     uint16_t rows[ROWS_MAX];
-
-    struct k_work_delayable silence;
+    struct stats stats;
 
     K_KERNEL_STACK_MEMBER(stack, 1536);
     struct k_thread thread;
 };
+
+static const nrfx_spis_t spis = NRFX_SPIS_INSTANCE(1);
 
 static uint8_t crc8(const uint8_t *p, size_t n) {
     uint8_t c = 0;
@@ -131,12 +156,110 @@ static uint8_t crc8(const uint8_t *p, size_t n) {
     return c;
 }
 
-/* ------------------------------------------------------------------ keys */
+/* ------------------------------------------------- link layer (interrupt) */
+
+static void answer_result(struct sonsei_data *data, uint8_t result, enum link_state next) {
+    data->tx[0] = LINK_HEADER_SIZE;
+    data->tx[1] = result;
+    data->tx_len = LINK_HEADER_SIZE;
+    data->link = next;
+}
+
+static void link_listen(struct sonsei_data *data, uint8_t result) {
+    if (result == LINK_READY && k_msgq_num_used_get(&data->tx_queue) > 0) {
+        result = LINK_DATA_READY;
+    }
+    answer_result(data, result, LINK_LISTENING);
+}
+
+static void answer_data(struct sonsei_data *data) {
+    struct packet p;
+
+    data->tx[1] = LINK_DATA;
+    data->tx_len = LINK_HEADER_SIZE;
+    if (k_msgq_get(&data->tx_queue, &p, K_NO_WAIT) == 0) {
+        if (k_msgq_num_used_get(&data->tx_queue) > 0) {
+            p.buf[2] |= 0x80; /* has_more_packets */
+        }
+        p.buf[3] = 0;
+        p.buf[3] = crc8(p.buf, PACKET_HEADER_SIZE + (p.buf[2] & 0x7f));
+        memcpy(&data->tx[LINK_HEADER_SIZE], p.buf, PACKET_SIZE);
+        data->tx_len += PACKET_SIZE;
+        atomic_inc(&data->stats.tx_packets);
+    }
+    data->tx[0] = data->tx_len;
+    data->link = LINK_SENDING;
+}
+
+static void transfer_done(struct sonsei_data *data, size_t received) {
+    uint8_t len = data->rx[0];
+    uint8_t type = data->rx[1];
+
+    if (received < LINK_HEADER_SIZE) {
+        atomic_inc(&data->stats.short_transfers);
+        link_listen(data, LINK_ERR);
+        return;
+    }
+
+    switch (type) {
+    case LINK_SEND_START:
+        if (len == LINK_HEADER_SIZE) {
+            answer_result(data, LINK_OK, LINK_RECEIVING);
+        } else {
+            atomic_inc(&data->stats.link_errors);
+            link_listen(data, LINK_ERR);
+        }
+        break;
+    case LINK_RECV_START:
+        if (len == LINK_HEADER_SIZE) {
+            answer_data(data);
+        } else {
+            atomic_inc(&data->stats.link_errors);
+            link_listen(data, LINK_ERR);
+        }
+        break;
+    case LINK_DATA:
+        if (data->link != LINK_RECEIVING || len < LINK_HEADER_SIZE || len > received) {
+            atomic_inc(&data->stats.link_errors);
+            link_listen(data, LINK_ERR);
+            break;
+        }
+        for (int pos = LINK_HEADER_SIZE; pos + PACKET_SIZE <= len; pos += PACKET_SIZE) {
+            if (k_msgq_put(&data->rx_queue, &data->rx[pos], K_NO_WAIT) == 0) {
+                atomic_inc(&data->stats.rx_packets);
+            } else {
+                atomic_inc(&data->stats.rx_dropped);
+            }
+        }
+        link_listen(data, LINK_OK);
+        break;
+    default:
+        if (data->link == LINK_RECEIVING) {
+            answer_result(data, LINK_OK, LINK_RECEIVING);
+        } else {
+            link_listen(data, LINK_READY);
+        }
+        break;
+    }
+}
+
+static void spis_event(nrfx_spis_evt_t const *evt, void *context) {
+    struct sonsei_data *data = context;
+
+    if (evt->evt_type != NRFX_SPIS_XFER_DONE) {
+        return;
+    }
+    atomic_inc(&data->stats.transfers);
+    atomic_set(&data->last_transfer_ms, (atomic_val_t)k_uptime_get_32());
+    transfer_done(data, evt->rx_amount);
+    nrfx_spis_buffers_set(&spis, data->tx, data->tx_len, data->rx, sizeof(data->rx));
+}
+
+/* --------------------------------------------------------- keys (thread) */
 
 static void report_rows(struct sonsei_data *data, const uint16_t *rows) {
     const struct sonsei_config *cfg = data->dev->config;
 
-    k_mutex_lock(&data->keys_lock, K_FOREVER);
     for (int r = 0; r < cfg->rows; r++) {
         uint16_t changed = data->rows[r] ^ rows[r];
         for (int c = 0; c < cfg->columns; c++) {
@@ -151,7 +274,6 @@ static void report_rows(struct sonsei_data *data, const uint16_t *rows) {
         }
         data->rows[r] = rows[r];
     }
-    k_mutex_unlock(&data->keys_lock);
 }
 
 static void release_all(struct sonsei_data *data) {
@@ -159,7 +281,7 @@ static void release_all(struct sonsei_data *data) {
     report_rows(data, none);
 }
 
-/* --------------------------------------------------------------- packets */
+/* ------------------------------------------------------ packets (thread) */
 
 static void queue_packet(struct sonsei_data *data, uint8_t command, const uint8_t *payload,
                          uint8_t size) {
@@ -171,13 +293,13 @@ static void queue_packet(struct sonsei_data *data, uint8_t command, const uint8_
     if (size) {
         memcpy(&p.buf[PACKET_HEADER_SIZE], payload, size);
     }
-    if (k_msgq_put(&data->queue, &p, K_NO_WAIT) != 0) {
-        LOG_WRN("send queue full, dropped command %d", command);
+    if (k_msgq_put(&data->tx_queue, &p, K_NO_WAIT) != 0) {
+        atomic_inc(&data->stats.tx_dropped);
     }
 }
 
 static void send_is_alive(struct sonsei_data *data) {
-    k_msgq_purge(&data->queue);
+    k_msgq_purge(&data->tx_queue);
     queue_packet(data, CMD_IS_ALIVE, NULL, 0);
     data->is_alive_at = k_uptime_get();
     data->side = SIDE_WAITING;
@@ -189,31 +311,22 @@ static void send_host_connection(struct sonsei_data *data) {
     queue_packet(data, CMD_HOST_CONNECTION, host, sizeof(host));
 }
 
-static void packet_received(struct sonsei_data *data, uint8_t *buf) {
+static void packet_received(struct sonsei_data *data, struct packet *p) {
+    uint8_t *buf = p->buf;
     uint8_t command = buf[0];
     uint8_t device = buf[1];
     uint8_t size = buf[2] & 0x7f;
     uint8_t crc = buf[3];
 
-    if (size > PACKET_DATA_MAX) {
-        LOG_DBG("packet size %d too large", size);
-        return;
-    }
     buf[3] = 0;
-    if (crc8(buf, PACKET_HEADER_SIZE + size) != crc) {
-        LOG_DBG("packet CRC mismatch (command %d)", command);
-        return;
-    }
-    if (device != DEV_KEYSCANNER_LEFT && device != DEV_BLE_LEFT) {
-        LOG_DBG("packet from unexpected device %d (command %d)", device, command);
+    if (size > PACKET_DATA_MAX || crc8(buf, PACKET_HEADER_SIZE + size) != crc ||
+        (device != DEV_KEYSCANNER_LEFT && device != DEV_BLE_LEFT)) {
+        atomic_inc(&data->stats.bad_packets);
         return;
     }
     const uint8_t *payload = &buf[PACKET_HEADER_SIZE];
 
-    LOG_DBG("rx command %d size %d", command, size);
-
-    switch (data->side) {
-    case SIDE_WAITING:
+    if (data->side == SIDE_WAITING) {
         if (command == CMD_CONNECTED) {
             const uint8_t config_request = 0;
             queue_packet(data, CMD_CONNECTED, NULL, 0);
@@ -223,9 +336,8 @@ static void packet_received(struct sonsei_data *data, uint8_t *buf) {
             LOG_INF("keyscanner connected (device %d)", device);
         }
         return;
-    case SIDE_CONNECTED:
-        break;
-    default:
+    }
+    if (data->side != SIDE_CONNECTED) {
         return;
     }
 
@@ -251,121 +363,47 @@ static void packet_received(struct sonsei_data *data, uint8_t *buf) {
     }
 }
 
-/* ------------------------------------------------------------ link layer */
+static void log_stats(struct sonsei_data *data) {
+    struct stats *s = &data->stats;
 
-static void answer_result(struct sonsei_data *data, uint8_t result, enum link_state next) {
-    data->tx[0] = LINK_HEADER_SIZE;
-    data->tx[1] = result;
-    data->tx_len = LINK_HEADER_SIZE;
-    data->link = next;
+    LOG_INF("link: %ld transfers (%ld short, %ld errors); rx %ld packets (%ld dropped, %ld bad); "
+            "tx %ld packets (%ld dropped); side %d",
+            (long)atomic_get(&s->transfers), (long)atomic_get(&s->short_transfers),
+            (long)atomic_get(&s->link_errors), (long)atomic_get(&s->rx_packets),
+            (long)atomic_get(&s->rx_dropped), (long)atomic_get(&s->bad_packets),
+            (long)atomic_get(&s->tx_packets), (long)atomic_get(&s->tx_dropped), data->side);
 }
 
-static void answer_data(struct sonsei_data *data) {
+static void sonsei_thread(void *p1, void *p2, void *p3) {
+    struct sonsei_data *data = p1;
+    int64_t stats_at = k_uptime_get();
     struct packet p;
 
-    data->tx[1] = LINK_DATA;
-    if (k_msgq_get(&data->queue, &p, K_NO_WAIT) == 0) {
-        if (k_msgq_num_used_get(&data->queue) > 0) {
-            p.buf[2] |= 0x80; /* has_more_packets */
-        }
-        p.buf[3] = 0;
-        p.buf[3] = crc8(p.buf, PACKET_HEADER_SIZE + (p.buf[2] & 0x7f));
-        memcpy(&data->tx[LINK_HEADER_SIZE], p.buf, PACKET_SIZE);
-        data->tx_len = LINK_HEADER_SIZE + PACKET_SIZE;
-    } else {
-        data->tx_len = LINK_HEADER_SIZE;
-    }
-    data->tx[0] = data->tx_len;
-    data->link = LINK_SENDING;
-}
-
-static void link_listen(struct sonsei_data *data, uint8_t result) {
-    if (result == LINK_READY && k_msgq_num_used_get(&data->queue) > 0) {
-        result = LINK_DATA_READY;
-    }
-    answer_result(data, result, LINK_LISTENING);
-}
-
-static void transfer_done(struct sonsei_data *data, int received) {
-    uint8_t len = data->rx[0];
-    uint8_t type = data->rx[1];
-
-    if (received < LINK_HEADER_SIZE) {
-        link_listen(data, LINK_ERR);
-        return;
-    }
-
-    switch (type) {
-    case LINK_SEND_START:
-        if (len == LINK_HEADER_SIZE) {
-            answer_result(data, LINK_OK, LINK_RECEIVING);
-        } else {
-            link_listen(data, LINK_ERR);
-        }
-        break;
-    case LINK_RECV_START:
-        if (len == LINK_HEADER_SIZE) {
-            answer_data(data);
-        } else {
-            link_listen(data, LINK_ERR);
-        }
-        break;
-    case LINK_DATA:
-        if (data->link != LINK_RECEIVING || len < LINK_HEADER_SIZE || len > received) {
-            link_listen(data, LINK_ERR);
-            break;
-        }
-        for (int pos = LINK_HEADER_SIZE; pos + PACKET_SIZE <= len; pos += PACKET_SIZE) {
-            packet_received(data, &data->rx[pos]);
-        }
-        link_listen(data, LINK_OK);
-        break;
-    default:
-        if (data->link == LINK_RECEIVING) {
-            answer_result(data, LINK_OK, LINK_RECEIVING);
-        } else {
-            link_listen(data, LINK_READY);
-        }
-        break;
-    }
-}
-
-static void silence_expired(struct k_work *work) {
-    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
-    struct sonsei_data *data = CONTAINER_OF(dwork, struct sonsei_data, silence);
-
-    LOG_WRN("keyscanner silent for %d ms", SILENCE_TIMEOUT_MS);
-    data->side = SIDE_DISCONNECTED;
-    release_all(data);
-}
-
-static void spi_thread(void *p1, void *p2, void *p3) {
-    struct sonsei_data *data = p1;
-    const struct sonsei_config *cfg = data->dev->config;
-
-    link_listen(data, LINK_READY);
-
     while (true) {
-        const struct spi_buf tx = {.buf = data->tx, .len = data->tx_len};
-        const struct spi_buf rx = {.buf = data->rx, .len = sizeof(data->rx)};
-        const struct spi_buf_set txs = {.buffers = &tx, .count = 1};
-        const struct spi_buf_set rxs = {.buffers = &rx, .count = 1};
-
-        memset(data->rx, 0, sizeof(data->rx));
-        int received = spi_transceive(cfg->spi, &data->spi_cfg, &txs, &rxs);
-        if (received < 0) {
-            LOG_ERR("SPI transfer failed: %d", received);
-            k_msleep(10);
-            continue;
+        if (k_msgq_get(&data->rx_queue, &p, K_MSEC(20)) == 0) {
+            data->link_alive = true;
+            packet_received(data, &p);
         }
-
-        k_work_reschedule(&data->silence, K_MSEC(SILENCE_TIMEOUT_MS));
-        transfer_done(data, received);
 
         int64_t now = k_uptime_get();
-        if (data->side == SIDE_DISCONNECTED ||
-            (data->side == SIDE_WAITING && now - data->is_alive_at >= HANDSHAKE_RETRY_MS)) {
+        uint32_t last = (uint32_t)atomic_get(&data->last_transfer_ms);
+        bool silent = (uint32_t)now - last > SILENCE_TIMEOUT_MS;
+
+        if (silent && data->link_alive) {
+            LOG_WRN("keyscanner silent for %d ms", SILENCE_TIMEOUT_MS);
+            data->link_alive = false;
+            data->side = SIDE_DISCONNECTED;
+            k_msgq_purge(&data->tx_queue);
+            release_all(data);
+        }
+        if (data->link_alive &&
+            (data->side == SIDE_DISCONNECTED ||
+             (data->side == SIDE_WAITING && now - data->is_alive_at >= HANDSHAKE_RETRY_MS))) {
             send_is_alive(data);
+        }
+        if (now - stats_at >= STATS_INTERVAL_MS) {
+            stats_at = now;
+            log_stats(data);
         }
     }
 }
@@ -405,19 +443,8 @@ static int sonsei_init(const struct device *dev) {
     const struct sonsei_config *cfg = dev->config;
 
     data->dev = dev;
-    if (!device_is_ready(cfg->spi)) {
-        LOG_ERR("SPI slave not ready");
-        return -ENODEV;
-    }
-
-    /* Mode 1: clock idles low, data sampled on the trailing edge. */
-    data->spi_cfg.operation =
-        SPI_OP_MODE_SLAVE | SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_MODE_CPHA;
-    data->spi_cfg.frequency = 4000000;
-
-    k_msgq_init(&data->queue, data->queue_buf, sizeof(struct packet), TX_QUEUE_DEPTH);
-    k_mutex_init(&data->keys_lock);
-    k_work_init_delayable(&data->silence, silence_expired);
+    k_msgq_init(&data->rx_queue, data->rx_queue_buf, sizeof(struct packet), QUEUE_DEPTH);
+    k_msgq_init(&data->tx_queue, data->tx_queue_buf, sizeof(struct packet), QUEUE_DEPTH);
     data->side = SIDE_DISCONNECTED;
 
     /* Restart the keyscanner so that both sides start the handshake fresh. */
@@ -430,7 +457,27 @@ static int sonsei_init(const struct device *dev) {
         gpio_pin_configure_dt(&cfg->reset, GPIO_INPUT);
     }
 
-    k_thread_create(&data->thread, data->stack, K_KERNEL_STACK_SIZEOF(data->stack), spi_thread,
+    /* Mode 1: clock idles low, data sampled on the trailing edge. 0xFF while unarmed. */
+    nrfx_spis_config_t spis_cfg = NRFX_SPIS_DEFAULT_CONFIG(cfg->sck, cfg->mosi, cfg->miso, cfg->csn);
+    spis_cfg.mode = NRF_SPIS_MODE_1;
+    spis_cfg.def = 0xff;
+    spis_cfg.orc = 0xff;
+    spis_cfg.irq_priority = 1;
+
+    IRQ_CONNECT(NRFX_IRQ_NUMBER_GET(NRF_SPIS1), 1, nrfx_isr, nrfx_spis_1_irq_handler, 0);
+
+    if (nrfx_spis_init(&spis, &spis_cfg, spis_event, data) != NRFX_SUCCESS) {
+        LOG_ERR("nrfx_spis_init failed");
+        return -EIO;
+    }
+    link_listen(data, LINK_READY);
+    if (nrfx_spis_buffers_set(&spis, data->tx, data->tx_len, data->rx, sizeof(data->rx)) !=
+        NRFX_SUCCESS) {
+        LOG_ERR("nrfx_spis_buffers_set failed");
+        return -EIO;
+    }
+
+    k_thread_create(&data->thread, data->stack, K_KERNEL_STACK_SIZEOF(data->stack), sonsei_thread,
                     data, NULL, NULL, K_PRIO_COOP(4), 0, K_NO_WAIT);
     k_thread_name_set(&data->thread, "sonsei_kscan");
     return 0;
@@ -441,8 +488,11 @@ static int sonsei_init(const struct device *dev) {
     BUILD_ASSERT(DT_INST_PROP(n, columns) <= 16, "at most 16 columns");                            \
     static struct sonsei_data sonsei_data_##n;                                                     \
     static const struct sonsei_config sonsei_config_##n = {                                       \
-        .spi = DEVICE_DT_GET(DT_INST_PHANDLE(n, spi_port)),                                        \
         .reset = GPIO_DT_SPEC_INST_GET_OR(n, reset_gpios, {0}),                                    \
+        .sck = DT_INST_PROP(n, sck_pin),                                                           \
+        .mosi = DT_INST_PROP(n, mosi_pin),                                                         \
+        .miso = DT_INST_PROP(n, miso_pin),                                                         \
+        .csn = DT_INST_PROP(n, csn_pin),                                                           \
         .rows = DT_INST_PROP(n, rows),                                                             \
         .columns = DT_INST_PROP(n, columns),                                                       \
     };                                                                                             \

@@ -2,7 +2,7 @@
 
 description: |
   The Dygma Sonsei's keyscanner, a second chip that scans the keys and drives
-  the LEDs. It is the SPI master; the main chip answers as SPI slave, using
+  the LEDs. It is the SPI master; the main chip answers on SPIS1, using
   Dygma's SPI link layer and 32-byte packets. Key states arrive as 5 rows of
   16-bit column bitmaps.
 
@@ -11,10 +11,22 @@ compatible: "dygma,sonsei-keyscanner"
 include: kscan.yaml
 
 properties:
-  spi-port:
-    type: phandle
+  sck-pin:
+    type: int
     required: true
-    description: The nordic,nrf-spis instance the keyscanner clocks.
+    description: SPIS1 clock pin, as an nRF pin number (port * 32 + pin).
+
+  mosi-pin:
+    type: int
+    required: true
+
+  miso-pin:
+    type: int
+    required: true
+
+  csn-pin:
+    type: int
+    required: true
 
   reset-gpios:
     type: phandle-array

@@ -33,7 +33,11 @@
 
     kscan0: kscan {
         compatible = "dygma,sonsei-keyscanner";
-        spi-port = <&spi1>;
+        /* SPIS1, driven through nrfx by the driver: P0.13, P0.15, P0.17, P0.19. */
+        sck-pin = <13>;
+        mosi-pin = <15>;
+        miso-pin = <17>;
+        csn-pin = <19>;
         /* nRESET of the keyscanner, low to hold it in reset. */
         reset-gpios = <&gpio0 20 GPIO_ACTIVE_LOW>;
         rows = <5>;
@@ -76,15 +80,15 @@
     status = "okay";
 };
 
-/* The keyscanner is the SPI master; mode and pins as in Dygma's firmware. */
+/*
+ * The keyscanner is the SPI master. The kscan driver runs SPIS1 through nrfx
+ * from its interrupt, so Zephyr's SPI driver must not take spi1: it stays
+ * disabled, but marked as SPIS so that the nrfx SPIS1 instance can be built.
+ */
 &spi1 {
     compatible = "nordic,nrf-spis";
-    status = "okay";
-    pinctrl-0 = <&sonsei_keyscanner_spi>;
-    pinctrl-names = "default";
-    /* 0xFF while not armed, which the keyscanner reads as "busy". */
+    status = "disabled";
     def-char = <0xff>;
-    overrun-character = <0xff>;
 };
 
 &pwm0 {

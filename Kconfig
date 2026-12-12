@@ -20,8 +20,7 @@ DT_COMPAT_DYGMA_SONSEI_KEYSCANNER := dygma,sonsei-keyscanner
 config KSCAN_DYGMA_SONSEI
     bool "Dygma Sonsei keyscanner over SPI"
     default $(dt_compat_enabled,$(DT_COMPAT_DYGMA_SONSEI_KEYSCANNER))
-    select SPI
-    select SPI_SLAVE
+    select NRFX_SPIS1
     select GPIO
     help
       Talks to the Sonsei's keyscanner chip as its SPI slave, with Dygma's
