@@ -2,9 +2,8 @@
  * The Dygma Sonsei's main chip, an nRF52840. Pins follow hardware v1.0
  * (src/common.h in Dygma's Sonsei firmware).
  *
- * Step 1: no keys yet. kscan0 is a mock with the keyscanner's 5x12 matrix,
- * so that the keymap has its final size. The keyscanner's SPI link comes in
- * step 2.
+ * The keys come from the keyscanner chip, which clocks SPI1 as master
+ * (drivers/kscan/kscan_sonsei.c).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -15,6 +14,7 @@
 #include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
 #include <zephyr/dt-bindings/pwm/pwm.h>
 #include <dt-bindings/zmk/matrix_transform.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
 
 #include "sonsei-partitions.dtsi"
 #include "sonsei-pinctrl.dtsi"
@@ -32,10 +32,12 @@
     };
 
     kscan0: kscan {
-        compatible = "zmk,kscan-mock";
+        compatible = "dygma,sonsei-keyscanner";
+        spi-port = <&spi1>;
+        /* nRESET of the keyscanner, low to hold it in reset. */
+        reset-gpios = <&gpio0 20 GPIO_ACTIVE_LOW>;
         rows = <5>;
         columns = <12>;
-        events = <0>;
     };
 
     default_transform: keymap_transform_0 {
@@ -72,6 +74,17 @@
 
 &gpio1 {
     status = "okay";
+};
+
+/* The keyscanner is the SPI master; mode and pins as in Dygma's firmware. */
+&spi1 {
+    compatible = "nordic,nrf-spis";
+    status = "okay";
+    pinctrl-0 = <&sonsei_keyscanner_spi>;
+    pinctrl-names = "default";
+    /* 0xFF while not armed, which the keyscanner reads as "busy". */
+    def-char = <0xff>;
+    overrun-character = <0xff>;
 };
 
 &pwm0 {

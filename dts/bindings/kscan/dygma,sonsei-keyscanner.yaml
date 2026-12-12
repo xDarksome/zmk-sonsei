@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  The Dygma Sonsei's keyscanner, a second chip that scans the keys and drives
+  the LEDs. It is the SPI master; the main chip answers as SPI slave, using
+  Dygma's SPI link layer and 32-byte packets. Key states arrive as 5 rows of
+  16-bit column bitmaps.
+
+compatible: "dygma,sonsei-keyscanner"
+
+include: kscan.yaml
+
+properties:
+  spi-port:
+    type: phandle
+    required: true
+    description: The nordic,nrf-spis instance the keyscanner clocks.
+
+  reset-gpios:
+    type: phandle-array
+    description: |
+      The keyscanner's reset line. Held active for a moment at start, then
+      released (left as an input), as Dygma's firmware does.
+
+  rows:
+    type: int
+    default: 5
+
+  columns:
+    type: int
+    default: 12

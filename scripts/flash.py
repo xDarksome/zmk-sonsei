@@ -213,12 +213,16 @@ def cmd_bootloader(args) -> None:
             port.flush()
             time.sleep(1)  # let it act before closing the port drops DTR
     elif state == "zmk":
-        log("1200-baud touch")
-        port = serial.Serial()
-        port.port, port.baudrate = path, 1200
-        port.dtr = False
-        port.open()
-        port.close()
+        # A logging build has a second serial port (the console); touch them all.
+        for p in serial.tools.list_ports.comports():
+            if (p.vid, p.pid) != ZMK_APP:
+                continue
+            log(f"1200-baud touch on {p.device}")
+            port = serial.Serial()
+            port.port, port.baudrate = p.device, 1200
+            port.dtr = False
+            port.open()
+            port.close()
     else:
         sys.exit("no Sonsei found")
     log(f"bootloader at {wait_for('bootloader')}")

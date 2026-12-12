@@ -14,3 +14,14 @@ config SONSEI_BOOTLOADER_TOUCH
       DTR, writes the update request to Dygma's bootloader settings page and
       restarts. Dygma's bootloader then waits for Bazecor, which can write
       Dygma's firmware back.
+
+config KSCAN_DYGMA_SONSEI
+    bool "Dygma Sonsei keyscanner over SPI"
+    default y
+    depends on DT_HAS_DYGMA_SONSEI_KEYSCANNER_ENABLED
+    select SPI
+    select SPI_SLAVE
+    select GPIO
+    help
+      Talks to the Sonsei's keyscanner chip as its SPI slave, with Dygma's
+      link layer and packets, and reports its key states to ZMK.

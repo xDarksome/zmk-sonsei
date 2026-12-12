@@ -57,14 +57,25 @@ jobs:
             -DZMK_CONFIG="$PWD/config" \
             -DZMK_EXTRA_MODULES="$PWD"
 
+      # The same with USB logging: a second serial port carries ZMK's log,
+      # with the keyscanner driver at debug level.
+      - name: Build with logging
+        run: |
+          west build -s zmk/app -d build-logging -b sonsei -S zmk-usb-logging -- \
+            -DZMK_CONFIG="$PWD/config" \
+            -DZMK_EXTRA_MODULES="$PWD" \
+            -DCONFIG_KSCAN_LOG_LEVEL_DBG=y
+
       - name: Check the load address
         run: |
           grep -qx 'CONFIG_FLASH_LOAD_OFFSET=0x27000' build/zephyr/.config
+          grep -qx 'CONFIG_FLASH_LOAD_OFFSET=0x27000' build-logging/zephyr/.config
 
       - name: Seal and package
         run: |
           mkdir -p firmware
           python3 scripts/seal.py --version "0.1.0" build/zephyr/zmk.bin firmware/Wireless_neuron.bin
+          python3 scripts/seal.py --version "0.1.0" build-logging/zephyr/zmk.bin firmware/Wireless_neuron-logging.bin
           curl -fsSL -o firmware/keyscanner.bin "$KEYSCANNER_URL"
           cp build/zephyr/zmk.hex build/zephyr/zmk.elf firmware/
 
