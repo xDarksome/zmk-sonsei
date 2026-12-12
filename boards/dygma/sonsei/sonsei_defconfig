@@ -34,6 +34,3 @@ CONFIG_UART_LINE_CTRL=y
 # The keyscanner reports the battery level (drivers/sensor/sonsei_battery.c).
 CONFIG_ZMK_BATTERY_REPORTING=y
 CONFIG_REBOOT=y
-
-# Mouse keys for the mouse layers.
-CONFIG_ZMK_POINTING=y

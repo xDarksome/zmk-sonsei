@@ -1,19 +1,26 @@
 # zmk-sonsei
 
-ZMK firmware for the Dygma Sonsei wireless keyboard. Work in progress: the build starts ZMK with USB and Bluetooth, but no keys work yet.
+ZMK support for the Dygma Sonsei wireless keyboard, as a ZMK module: the board definition, the keyscanner driver (keys and LEDs over SPI), the battery level, the slide switch, and tools to seal and flash the firmware through Dygma's bootloader.
 
 This project is not affiliated with or endorsed by Dygma.
 
-## Approach
+## What works
+
+- All 56 keys.
+- Per-layer LED colours, and single LEDs per layer.
+- USB and Bluetooth.
+- The battery level, reported to Bluetooth hosts.
+- The slide switch. It is USB | off | Bluetooth, and off cuts power, so every move restarts the keyboard. The switch position at start becomes ZMK's preferred output. Bluetooth stays on in the USB position.
+- A way back to Dygma's firmware.
+
+## How it fits on the keyboard
 
 The Sonsei has two chips:
 
 - **Main chip:** an nRF52840 with USB and Bluetooth. ZMK runs here.
-- **Keyscanner:** a second chip that scans the keys and drives the LEDs. It keeps Dygma's firmware and talks to the main chip over SPI, with the main chip as the SPI slave.
+- **Keyscanner:** scans the keys and drives the LEDs. It keeps Dygma's firmware, and is the SPI master towards the main chip.
 
-ZMK is linked at `0x27000`, the address Dygma's application uses. The MBR, Nordic's S140 SoftDevice and Dygma's bootloader stay in place, unused by ZMK, so the image can be sealed and written with Bazecor's custom firmware option, and Dygma's firmware can be written back the same way.
-
-## Flash layout
+ZMK is linked at `0x27000`, the address Dygma's application uses. The MBR, the S140 SoftDevice (unused by ZMK) and Dygma's bootloader stay in place. So the image is sealed and written through Dygma's bootloader, and Dygma's firmware can be written back the same way.
 
 | Region | Owner |
 |---|---|
@@ -23,57 +30,79 @@ ZMK is linked at `0x27000`, the address Dygma's application uses. The MBR, Nordi
 | `0xF0000`–`0xFF000` | Dygma's settings pages, bootloader, seal and the MBR parameter page; never written by ZMK |
 | `0xFF000` | Dygma's bootloader settings page, where the bootloader request goes |
 
-## Building
+## Use it from your own ZMK config
 
-CI builds on every push. The `sonsei-zmk-<commit>` artifact holds:
+Add this module and ZMK to your config's `west.yml`:
 
-- `Wireless_neuron.bin`: ZMK, sealed for Dygma's bootloader by `scripts/seal.py`. The script reproduces Dygma's own 1.2.0 image byte for byte from its program.
-- `keyscanner.bin`: Dygma's keyscanner firmware 1.2.0, unchanged.
-- `zmk.hex` and `zmk.elf`, for debugging.
-
-## Flashing ZMK
-
-In Bazecor, choose the custom firmware option and select the unzipped artifact folder.
-
-## Going back to Dygma's firmware
-
-Restart the Sonsei into Dygma's bootloader with a "1200-baud touch": set ZMK's USB serial port to 1200 baud and close it. Then flash Dygma's firmware with Bazecor, which flashes only the main chip while the keyboard is in the bootloader.
-
-```sh
-# Linux; the port is the Sonsei's /dev/ttyACM device.
-stty -F /dev/ttyACM0 1200
+```yaml
+manifest:
+  remotes:
+    - name: zmkfirmware
+      url-base: https://github.com/zmkfirmware
+    - name: xdarksome
+      url-base: https://github.com/xDarksome
+  projects:
+    - name: zmk
+      remote: zmkfirmware
+      revision: 4dd95d7840eb3d5a3f59bb29fbf1ab054715ef85  # the ZMK revision this module is tested with
+      import: app/west.yml
+    - name: zmk-sonsei
+      remote: xdarksome
+      revision: main
+  self:
+    path: config
 ```
 
-On macOS, use `stty -f /dev/cu.usbmodem… 1200`.
+Build for the board `sonsei`. Your config can contain:
 
-## Plan
+- `sonsei.keymap`: replaces the board's default keymap (Dygma's built-in layout).
+- `sonsei.conf`: Kconfig, for example `CONFIG_ZMK_POINTING=y` for mouse keys.
+- `sonsei.overlay`: devicetree. For example, the LED colours on `&kscan0`:
 
-1. Board definition and a ZMK build that starts, with USB and Bluetooth working. A way back into Dygma's bootloader (the 1200-baud touch).
-2. Key scanning: an SPI-slave driver that speaks Dygma's keyscanner protocol and turns its key packets into key events.
-3. LEDs: send brightness, palette, per-layer colours and the LED mode to the keyscanner.
-4. Battery and the power slide switch.
-5. Keymap.
+  ```dts
+  &kscan0 {
+      led-layer-colors = [0c];        /* every layer: palette entry 12 */
+      led-overrides = [04 34 01];     /* layer 4: LED 52 in palette entry 1 */
+      led-brightness = <100>;
+  };
+  ```
 
-## Pins on the main chip
+Then seal the image for Dygma's bootloader:
 
-From `src/common.h` in Dygma's Sonsei firmware (hardware v1.0):
+```sh
+python3 scripts/seal.py build/zephyr/zmk.bin Wireless_neuron.bin
+```
 
-| Signal | Pin |
-|---|---|
-| SPI1 MISO, MOSI, clock, chip select (to the keyscanner) | P0.17, P0.15, P0.13, P0.19 |
-| Keyscanner reset, low to reset | P0.20 |
-| I2C SCL, SDA | P0.21, P0.22 |
-| Boot button (reset input) | P0.18 |
-| Status LEDs, green and red | P0.30, P0.29 |
-| Slide switch contacts 1–3 and 2–4 | P0.27, P0.28 |
+The [zmk-nix](https://github.com/lilyinstarlight/zmk-nix) `buildKeyboard` builder works too, with `board = "sonsei"`. Seal `zephyr/zmk.bin` in its install phase.
 
-## Working on the keyboard
+## Flashing
 
-See [docs/HANDOVER.md](docs/HANDOVER.md) for the first manual test and the plan for a flash-and-test loop.
+`scripts/flash.py` speaks Dygma's bootloader protocol. It needs Python with `pyserial` (for example `uv run --with pyserial scripts/flash.py ...`):
+
+```sh
+flash.py status                      # which state the keyboard is in
+flash.py bootloader                  # restart into Dygma's bootloader
+flash.py flash Wireless_neuron.bin   # write a sealed image, then start it
+```
+
+How `bootloader` gets there:
+
+- **From ZMK:** it uses a 1200-baud touch on ZMK's serial port.
+- **From Dygma's firmware:** it sends `upgrade.start`, then waits for a press of the top-left key, then sends `upgrade.neuron`. Run `flash.py backup` first, because Dygma's firmware erases its settings on the way into the bootloader. Afterwards `flash.py defaults` makes Dygma's firmware usable again: built-in keymap, lit LEDs.
+
+The first move from Dygma's firmware to ZMK can also go through Bazecor's custom firmware option. Give it a folder with the sealed `Wireless_neuron.bin` and Dygma's `keyscanner.bin`. That also flashes the keyscanner with Dygma's firmware.
+
+## CI
+
+Every push builds the board with its default keymap, plain and with USB logging. Each build is sealed, Dygma's 1.2.0 `keyscanner.bin` is added, and `main` builds are published as the `dev` release.
+
+## Development
+
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers the protocol, the hardware findings and how the firmware was tested.
 
 ## References
 
-- [Dygmalab/DefyCommunications](https://github.com/Dygmalab/DefyCommunications): the keyscanner protocol, GPL-3.0. Drivers here are written from its description, not copied, so that this module stays MIT.
+- [Dygmalab/DefyCommunications](https://github.com/Dygmalab/DefyCommunications): the keyscanner protocol, GPL-3.0. The drivers here are written from its description, not copied, so that this module stays MIT. Dygma's SPI link layer and LED mode library are MIT-licensed.
 - [borovaka/zmk-defy-wireless](https://github.com/borovaka/zmk-defy-wireless): the ZMK port for the Defy wireless.
 
 ## Licence

@@ -43,17 +43,16 @@
         reset-gpios = <&gpio0 20 GPIO_ACTIVE_LOW>;
         rows = <5>;
         columns = <12>;
-        /* The owner's palette from Bazecor. Every layer uses entry 12 (black):
-         * the keys stay dark, as in the owner's Dygma setup. */
+        /* Default LED colours: base layer white (entry 0), layer 1 blue
+         * (entry 8). Override these properties of &kscan0 in a user config's
+         * sonsei.overlay; led-overrides sets single LEDs per layer. */
         led-palette = [
             ff ff ff  ff 00 00  ff ff 00  ff 6c 00
             ff c3 00  8a ff 00  bd 10 e0  90 13 fe
             00 76 ff  00 fe ea  ff 00 ff  d6 81 ff
             00 00 00  00 00 00  00 00 00  00 00 00
         ];
-        led-layer-colors = [0c];
-        /* As in the Dygma setup: LED 52 red (entry 1) while GAME (layer 4) is on. */
-        led-overrides = [04 34 01];
+        led-layer-colors = [00 08];
         led-brightness = <100>;
     };
 
