@@ -610,4 +610,4 @@ static int sonsei_layer_listener(const zmk_event_t *eh) {
 }
 
 ZMK_LISTENER(sonsei_kscan_layers, sonsei_layer_listener);
-ZMK_SUBSCRIPTION(sonsei_kscan_layers, layer_state_changed);
+ZMK_SUBSCRIPTION(sonsei_kscan_layers, zmk_layer_state_changed);
