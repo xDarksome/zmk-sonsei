@@ -63,3 +63,15 @@ Add a watchdog and restart-on-crash to test builds, so a bad image restarts inst
 - xDarksome/NeuronWireless_sonsei: Dygma's Sonsei firmware (fork), with pins in `src/common.h` and the flash layout in `build/init/device/nRF52840_QFAA/flash.ld`.
 - xDarksome/Bazecor: the owner's Bazecor fork, which builds an AppImage on every push.
 - borovaka/zmk-defy-wireless: the ZMK port for the Defy wireless (MIT). It was the reference for the board files and the bootloader request.
+
+## Hardware findings (first sessions on the keyboard)
+
+- **The round trip works.** Bazecor's custom firmware option, given the `dev` release's `Wireless_neuron.bin` and Dygma's 1.2.0 `keyscanner.bin`, installs ZMK. ZMK then enumerates as `1d50:615e` "Sonsei ZMK" and advertises over Bluetooth. `scripts/flash.py bootloader` (the 1200-baud touch) reaches Dygma's bootloader, and `flash.py flash` writes Dygma's 1.2.0 back.
+- **Dygma's bootloader:** USB `35ef:0030`, device id `DYSO`, bootloader version 2.1.0, program start `0x27000`, seal at `0xFD000`. Program space is `0xF4000` from `0x1000`, so the bootloader starts at `0xF5000`. Erase alignment is 4 KB. It takes `fw_version` from the seal.
+- **From Dygma's firmware into the bootloader:**
+  - Sequence: `upgrade.start`, then a press of the key at row 0, column 0, then `upgrade.neuron`. `flash.py` first maps that key to Esc, as Bazecor does, because a Superkey there swallows the press. Click another window before pressing it, or the Esc reaches the terminal.
+  - Settings get erased: `rebootBootloader()` erases the Neuron's EEPROM settings. Afterwards the custom keymap is all 65535 with `keymap.onlyCustom` reading 255, and the palette is all black, so the keys look dead and the LEDs dark. The keyscanner is fine.
+  - The fix is to write settings over Focus: `keymap.onlyCustom 0` brings back the built-in keymap, then write a palette. Bazecor does this by restoring its backup after an update.
+- **Keymap sizes:** Dygma's 1.2.0 has 10 layers (600 custom keymap values, 560 colormap values). The owner's 1.0.2-alpha backup has 16 layers (960 values), so it can't be written back as is.
+- **Unexplained:** one Bazecor keyscanner flash dropped off USB at chunk 15/40; a retry went through.
+- **Keyboard state after these sessions:** Dygma 1.2.0 on both chips, with the built-in keymap, the owner's palette and an all-white colormap. The backup is at `~/zmk-sonsei-artifacts/backup-dygma-20261212-1443.json` on the owner's Mac.
