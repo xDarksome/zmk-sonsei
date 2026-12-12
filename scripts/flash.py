@@ -226,7 +226,8 @@ def cmd_bootloader(args) -> None:
             port.close()
     else:
         sys.exit("no Sonsei found")
-    log(f"bootloader at {wait_for('bootloader')}")
+    # From ZMK with a Bluetooth host connected, writing the request can take a while.
+    log(f"bootloader at {wait_for('bootloader', 45)}")
 
 
 def cmd_defaults(args) -> None:

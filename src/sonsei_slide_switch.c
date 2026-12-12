@@ -5,15 +5,15 @@
  * at start decides.
  *
  * Bluetooth position: ZMK's preferred output is Bluetooth (USB when no host
- * is connected over Bluetooth).
- * USB position: the preferred output is USB and the Bluetooth stack is
- * turned off, as in Dygma's firmware, so no host stays connected over
- * Bluetooth.
+ * is connected over Bluetooth). USB position: the preferred output is USB.
+ * Bluetooth stays on in the USB position, so a paired host may stay
+ * connected without getting reports: turning the stack off with
+ * bt_disable() hung start-up when done in SYS_INIT, and with Bluetooth off
+ * flash writes (settings, the bootloader request) fail with -ECANCELED,
+ * because the flash driver schedules them around the radio.
  *
- * Bluetooth is turned off during system init, right after ZMK's BLE init
- * (which runs at a lower priority) and before main() loads the bonds, so no
- * host can connect first. The preference is applied shortly after start and
- * again once ZMK has loaded its stored one, which would otherwise win.
+ * The preference is applied shortly after start and again once ZMK has
+ * loaded its stored one, which would otherwise win.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -25,8 +25,6 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-
-#include <zephyr/bluetooth/bluetooth.h>
 
 #include <zmk/endpoints.h>
 
@@ -88,13 +86,6 @@ static int sonsei_slide_switch_init(void) {
     if (err) {
         LOG_ERR("slide switch setup failed: %d", err);
         return err;
-    }
-
-    /* Let the pull-ups settle, then decide about Bluetooth. */
-    k_busy_wait(1000);
-    if (gpio_pin_get_dt(&usb_pin) > 0 && gpio_pin_get_dt(&ble_pin) <= 0) {
-        err = bt_disable();
-        LOG_INF("Bluetooth off for the USB position: %d", err);
     }
     k_work_reschedule(&apply_work, K_MSEC(FIRST_APPLY_MS));
     k_work_reschedule(&apply_again_work, K_MSEC(SECOND_APPLY_MS));
