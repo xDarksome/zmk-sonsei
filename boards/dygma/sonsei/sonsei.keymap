@@ -17,7 +17,9 @@
  * Positions follow the 5x12 matrix row by row; row 4, columns 4-7 are not
  * keys. Timings from the Dygma setup: tapping term 250 ms, quick tap
  * 200 ms; modifiers are held while a hold-tap is undecided (the "speculative
- * hold" the Dygma firmware was set up with).
+ * hold" the Dygma firmware was set up with). Layer holds are hold-preferred:
+ * another key pressed while the thumb is down gets the layer, whatever the
+ * release order; a thumb pressed within 125 ms of the previous key is a tap.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -107,7 +109,8 @@
         hl: hold_layer {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
-            flavor = "balanced";
+            flavor = "hold-preferred";
+            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&mo>, <&kp>;
@@ -117,7 +120,8 @@
         hsup: hold_super {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
-            flavor = "balanced";
+            flavor = "hold-preferred";
+            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&sup_hold>, <&kp>;
@@ -126,7 +130,8 @@
         hsupm: hold_super_mouse {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
-            flavor = "balanced";
+            flavor = "hold-preferred";
+            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&supm_hold>, <&kp>;
@@ -136,7 +141,8 @@
         hctl: hold_ctrl {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
-            flavor = "balanced";
+            flavor = "hold-preferred";
+            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&ctl_hold>, <&kp>;
@@ -146,7 +152,8 @@
         hl_esc: hold_layer_esc {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
-            flavor = "balanced";
+            flavor = "hold-preferred";
+            require-prior-idle-ms = <125>;
             tapping-term-ms = <250>;
             quick-tap-ms = <200>;
             bindings = <&mo>, <&m_esc>;
