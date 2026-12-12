@@ -83,3 +83,9 @@ Add a watchdog and restart-on-crash to test builds, so a bad image restarts inst
 - **The link layer must run in the SPIS interrupt.** A first version re-armed SPIS from a thread. Transfers then found the slave unarmed and read 0xFF ("busy"), so the keyscanner retransmitted, and a stale "key down" made J stick.
 - **The keyscanner connects about 0.2 s after boot** and sends battery level/status (40/41) regularly. It keeps asking for MODE_LED (21) until it gets LED settings, so the LEDs stay dark for now. Step 3 is to answer with brightness, palette, layer colours and the LED mode.
 - The logging build's console is the second ZMK serial port. The 1200-baud touch in flash.py hits every ZMK port.
+
+## Step 3 on hardware (044aa9f)
+
+- All key LEDs light in the base layer's colour (white) and switch to the Fn layer's colour (blue) while Fn is held.
+- The driver sends 31 packets at connection: CONNECTED, CONFIGURATION, HOST_CONNECTION, 3 palette, 20 colour-map, BRIGHTNESS and MODE_LED. After that it sends one MODE_LED per layer change. The link stays clean.
+- Colours and brightness come from devicetree (`led-palette`, `led-layer-colors`, `led-brightness` on the kscan node). Every LED of a layer uses one palette entry; the LED order isn't mapped yet.
