@@ -75,3 +75,11 @@ Add a watchdog and restart-on-crash to test builds, so a bad image restarts inst
 - **Keymap sizes:** Dygma's 1.2.0 has 10 layers (600 custom keymap values, 560 colormap values). The owner's 1.0.2-alpha backup has 16 layers (960 values), so it can't be written back as is.
 - **Unexplained:** one Bazecor keyscanner flash dropped off USB at chunk 15/40; a retry went through.
 - **Keyboard state after these sessions:** Dygma 1.2.0 on both chips, with the built-in keymap, the owner's palette and an all-white colormap. The backup is at `~/zmk-sonsei-artifacts/backup-dygma-20261212-1443.json` on the owner's Mac.
+
+## Step 2 on hardware (c26fb73)
+
+- All 56 keys report correctly. The physical layout is the 5×12 matrix in row-major order; r4 c4–c7 don't exist.
+- Fast rolling typing gives no stuck, repeated or missing keys, and the link statistics show 0 errors, drops or bad packets.
+- **The link layer must run in the SPIS interrupt.** A first version re-armed SPIS from a thread. Transfers then found the slave unarmed and read 0xFF ("busy"), so the keyscanner retransmitted, and a stale "key down" made J stick.
+- **The keyscanner connects about 0.2 s after boot** and sends battery level/status (40/41) regularly. It keeps asking for MODE_LED (21) until it gets LED settings, so the LEDs stay dark for now. Step 3 is to answer with brightness, palette, layer colours and the LED mode.
+- The logging build's console is the second ZMK serial port. The 1200-baud touch in flash.py hits every ZMK port.
