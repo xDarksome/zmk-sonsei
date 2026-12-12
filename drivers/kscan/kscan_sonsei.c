@@ -62,6 +62,8 @@
 #include <zmk/events/layer_state_changed.h>
 #include <zmk/keymap.h>
 
+#include "../sonsei.h"
+
 LOG_MODULE_REGISTER(sonsei_kscan, CONFIG_KSCAN_LOG_LEVEL);
 
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1, "one keyscanner, on SPIS1");
@@ -91,6 +93,9 @@ enum command {
     CMD_PALETTE_COLORS = 23,
     CMD_LAYER_KEYMAP_COLORS = 24,
     CMD_RETRY_LAYERS = 26,
+    CMD_BATTERY_LEVEL = 40,
+    CMD_BATTERY_STATUS = 41,
+    CMD_BATTERY_SAVING = 42,
     CMD_CONFIGURATION = 51,
     CMD_HOST_CONNECTION = 52,
     CMD_HOST_CONNECTION_STATUS = 53,
@@ -170,6 +175,8 @@ struct sonsei_data {
     uint16_t rows[ROWS_MAX];
     struct stats stats;
     atomic_t led_layer;
+    uint8_t battery_level;
+    uint8_t battery_status;
 
     K_KERNEL_STACK_MEMBER(stack, 1536);
     struct k_thread thread;
@@ -392,6 +399,9 @@ static void send_leds(struct sonsei_data *data) {
     send_led_mode(data);
 }
 
+/* Overridden by drivers/sensor/sonsei_battery.c when the battery node is enabled. */
+__weak void sonsei_battery_level_set(uint8_t percent) { ARG_UNUSED(percent); }
+
 static void packet_received(struct sonsei_data *data, struct packet *p) {
     uint8_t *buf = p->buf;
     uint8_t command = buf[0];
@@ -413,6 +423,8 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
             queue_packet(data, CMD_CONNECTED, NULL, 0);
             queue_packet(data, CMD_CONFIGURATION, &config_request, 1);
             send_host_connection(data);
+            const uint8_t saving = 0;
+            queue_packet(data, CMD_BATTERY_SAVING, &saving, 1);
             send_leds(data);
             data->side = SIDE_CONNECTED;
             LOG_INF("keyscanner connected (device %d)", device);
@@ -445,6 +457,21 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
         break;
     case CMD_MODE_LED:
         send_led_mode(data);
+        break;
+    case CMD_BATTERY_LEVEL:
+        if (size >= 1) {
+            if (payload[0] != data->battery_level) {
+                LOG_INF("battery %d%%", payload[0]);
+            }
+            data->battery_level = payload[0];
+            sonsei_battery_level_set(payload[0]);
+        }
+        break;
+    case CMD_BATTERY_STATUS:
+        if (size >= 1 && payload[0] != data->battery_status) {
+            LOG_INF("battery status %d", payload[0]);
+            data->battery_status = payload[0];
+        }
         break;
     default:
         break;
@@ -534,6 +561,8 @@ static int sonsei_init(const struct device *dev) {
     k_msgq_init(&data->rx_queue, data->rx_queue_buf, sizeof(struct packet), QUEUE_DEPTH);
     k_msgq_init(&data->tx_queue, data->tx_queue_buf, sizeof(struct packet), TX_QUEUE_DEPTH);
     data->side = SIDE_DISCONNECTED;
+    data->battery_level = 0xff;
+    data->battery_status = 0xff;
 
     /* Restart the keyscanner so that both sides start the handshake fresh. */
     if (cfg->reset.port) {

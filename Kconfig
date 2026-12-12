@@ -25,3 +25,17 @@ config KSCAN_DYGMA_SONSEI
     help
       Talks to the Sonsei's keyscanner chip as its SPI slave, with Dygma's
       link layer and packets, and reports its key states to ZMK.
+
+DT_COMPAT_DYGMA_SONSEI_BATTERY := dygma,sonsei-battery
+
+config SONSEI_BATTERY
+    bool "Sonsei battery level from the keyscanner"
+    default $(dt_compat_enabled,$(DT_COMPAT_DYGMA_SONSEI_BATTERY))
+    select SENSOR
+
+DT_COMPAT_DYGMA_SONSEI_SLIDE_SWITCH := dygma,sonsei-slide-switch
+
+config SONSEI_SLIDE_SWITCH
+    bool "Sonsei slide switch chooses USB or Bluetooth"
+    default $(dt_compat_enabled,$(DT_COMPAT_DYGMA_SONSEI_SLIDE_SWITCH))
+    depends on ZMK_USB && ZMK_BLE

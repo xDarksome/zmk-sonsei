@@ -31,6 +31,6 @@ CONFIG_SERIAL=y
 CONFIG_UART_INTERRUPT_DRIVEN=y
 CONFIG_UART_LINE_CTRL=y
 
-# No battery reading until step 4.
-CONFIG_ZMK_BATTERY_REPORTING=n
+# The keyscanner reports the battery level (drivers/sensor/sonsei_battery.c).
+CONFIG_ZMK_BATTERY_REPORTING=y
 CONFIG_REBOOT=y

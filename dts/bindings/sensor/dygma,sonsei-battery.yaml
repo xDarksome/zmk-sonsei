@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  The Sonsei's battery level as the keyscanner reports it (BATTERY_LEVEL
+  packets), offered as a state-of-charge sensor for ZMK's battery reporting.
+
+compatible: "dygma,sonsei-battery"

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  The Sonsei's slide switch. Each contact pulls its pin low when the switch is
+  in that position. ZMK's preferred output follows it: USB or Bluetooth.
+
+compatible: "dygma,sonsei-slide-switch"
+
+properties:
+  usb-gpios:
+    type: phandle-array
+    required: true
+  ble-gpios:
+    type: phandle-array
+    required: true
