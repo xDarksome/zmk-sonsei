@@ -9,6 +9,7 @@ Run with uv so that pyserial is available:
     uv run --with pyserial scripts/flash.py bootloader
     uv run --with pyserial scripts/flash.py info
     uv run --with pyserial scripts/flash.py flash Wireless_neuron.bin
+    uv run --with pyserial scripts/flash.py start-keyscanner
 
 The keyboard is in one of three states, told apart by its USB ID:
 
@@ -224,6 +225,37 @@ def cmd_bootloader(args) -> None:
     log(f"bootloader at {wait_for('bootloader')}")
 
 
+def start_keyscanner(port: serial.Serial) -> bool:
+    """Start the keyscanner's program if Dygma's upgrade flow left it in its bootloader.
+
+    upgrade.start puts the keyscanner into its bootloader, and Dygma's
+    firmware never starts it again after upgrade.neuron. With the keyscanner
+    not running, upgrade.start needs no key press; begin and sendStart then
+    validate its program and jump to it. The Sonsei's one keyscanner is the
+    "left" side (1).
+    """
+    focus(port, "upgrade.start", timeout=10)
+    if not ready(port):
+        # The keyscanner answered as a running program: leave it alone.
+        focus(port, "upgrade.end")
+        log("the keyscanner is running; nothing to do")
+        return True
+    for side in ("1", "0"):
+        began = focus(port, f"upgrade.keyscanner.begin {side}", timeout=10).strip()
+        if began == "true":
+            started = focus(port, "upgrade.keyscanner.sendStart", timeout=10).strip()
+            log(f"keyscanner side {side}: begin {began}, sendStart {started}")
+            return started == "true"
+        log(f"keyscanner side {side}: begin {began or '(no answer)'}")
+    return False
+
+
+def cmd_start_keyscanner(args) -> None:
+    with open_focus() as port:
+        if not start_keyscanner(port):
+            sys.exit("could not start the keyscanner; Bazecor's firmware update will")
+
+
 class Bootloader:
     def __init__(self, path: str):
         self.port = serial.Serial(path, 115200, timeout=0.05)
@@ -344,6 +376,13 @@ def cmd_flash(args) -> None:
         state, port = find()
         if state in ("dygma", "zmk"):
             log(f"started: {state} at {port}")
+            if state == "dygma":
+                time.sleep(3)  # let Dygma's firmware finish starting
+                log("starting the keyscanner")
+                with serial.Serial(port, 115200, timeout=0.1) as focus_port:
+                    if not start_keyscanner(focus_port):
+                        log("could not start the keyscanner: run `start-keyscanner`, "
+                            "or Bazecor's firmware update")
             return
         time.sleep(0.2)
     log("the keyboard did not come back as an application within 15 s")
@@ -361,12 +400,15 @@ def main() -> None:
     p.add_argument("--wait", type=int, default=60,
                    help="seconds to wait for the top-left key press (Dygma's firmware)")
     sub.add_parser("info", help="print the bootloader's info block")
+    sub.add_parser("start-keyscanner",
+                   help="start the keyscanner if Dygma's upgrade flow left it in its bootloader")
     p = sub.add_parser("flash", help="write a sealed Wireless_neuron.bin")
     p.add_argument("image")
     args = parser.parse_args()
     try:
         {"status": cmd_status, "backup": cmd_backup, "bootloader": cmd_bootloader,
-         "info": cmd_info, "flash": cmd_flash}[args.command](args)
+         "info": cmd_info, "flash": cmd_flash,
+         "start-keyscanner": cmd_start_keyscanner}[args.command](args)
     except serial.SerialException as e:
         hint = " (is Bazecor or another program holding the port? Quit it.)" if "busy" in str(e).lower() else ""
         sys.exit(f"serial port error: {e}{hint}")
