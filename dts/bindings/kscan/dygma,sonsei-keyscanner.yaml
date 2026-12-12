@@ -41,3 +41,25 @@ properties:
   columns:
     type: int
     default: 12
+
+  led-count:
+    type: int
+    default: 56
+    description: Per-key LEDs on the keyscanner.
+
+  led-brightness:
+    type: int
+    default: 100
+    description: Backlight brightness, 0-255.
+
+  led-palette:
+    type: uint8-array
+    required: true
+    description: 16 colours as red, green, blue bytes.
+
+  led-layer-colors:
+    type: uint8-array
+    required: true
+    description: |
+      Palette entry for every LED of each layer, starting at layer 0. Layers
+      without an entry use the first one.

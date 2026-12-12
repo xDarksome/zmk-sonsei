@@ -26,6 +26,15 @@
  * Keys: HAS_KEYS carries 5 little-endian uint16 row bitmaps; bit c of row r
  * is the key at row r, column c.
  *
+ * LEDs: on connection, and whenever the keyscanner sends RETRY_LAYERS, the
+ * main chip sends the palette (PALETTE_COLORS: first colour, then RGB in
+ * pieces of 6, 6 and 4), a colour map for each of layers 0-9
+ * (LAYER_KEYMAP_COLORS: layer, then palette entries two LEDs to a byte, low
+ * nibble first), BRIGHTNESS, and MODE_LED with the layer LED mode
+ * (LedModeSerializable_Layer: id, step, brightness, delay, layer, fade). A
+ * MODE_LED from the keyscanner asks for the mode again; layer changes resend
+ * it.
+ *
  * The link layer runs in the SPIS interrupt and re-arms the peripheral at
  * once, as Dygma's firmware does: a transfer that finds the slave unarmed
  * reads 0xFF and makes the keyscanner resend. Packets go to and from a
@@ -48,6 +57,10 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
+
+#include <zmk/event_manager.h>
+#include <zmk/events/layer_state_changed.h>
+#include <zmk/keymap.h>
 
 LOG_MODULE_REGISTER(sonsei_kscan, CONFIG_KSCAN_LOG_LEVEL);
 
@@ -73,6 +86,11 @@ enum command {
     CMD_IS_ALIVE = 1,
     CMD_CONNECTED = 2,
     CMD_HAS_KEYS = 10,
+    CMD_BRIGHTNESS = 20,
+    CMD_MODE_LED = 21,
+    CMD_PALETTE_COLORS = 23,
+    CMD_LAYER_KEYMAP_COLORS = 24,
+    CMD_RETRY_LAYERS = 26,
     CMD_CONFIGURATION = 51,
     CMD_HOST_CONNECTION = 52,
     CMD_HOST_CONNECTION_STATUS = 53,
@@ -89,6 +107,14 @@ enum device_id {
 #define SILENCE_TIMEOUT_MS 1000
 #define STATS_INTERVAL_MS 10000
 #define QUEUE_DEPTH 16
+#define TX_QUEUE_DEPTH 48
+
+/* LEDs: the keyscanner keeps colour maps for layers 0-9 and treats its LED
+ * configuration as complete once layer 9 has arrived. */
+#define LED_LAYERS 10
+#define PALETTE_COLORS 16
+/* CRC-32 of "LedModeSerializable_Layer": the keyscanner's "show a layer" LED mode. */
+#define LED_MODE_LAYER 0x244792f5
 
 enum link_state { LINK_LISTENING, LINK_RECEIVING, LINK_SENDING };
 enum side_state { SIDE_DISCONNECTED, SIDE_WAITING, SIDE_CONNECTED };
@@ -102,6 +128,11 @@ struct sonsei_config {
     uint32_t sck, mosi, miso, csn;
     uint8_t rows;
     uint8_t columns;
+    uint8_t led_count;
+    uint8_t led_brightness;
+    const uint8_t *palette; /* PALETTE_COLORS * 3: red, green, blue */
+    const uint8_t *layer_colors;
+    uint8_t layer_colors_len;
 };
 
 struct stats {
@@ -130,7 +161,7 @@ struct sonsei_data {
     struct k_msgq rx_queue;
     char rx_queue_buf[QUEUE_DEPTH * sizeof(struct packet)];
     struct k_msgq tx_queue;
-    char tx_queue_buf[QUEUE_DEPTH * sizeof(struct packet)];
+    char tx_queue_buf[TX_QUEUE_DEPTH * sizeof(struct packet)];
 
     /* Thread side. */
     enum side_state side;
@@ -138,6 +169,7 @@ struct sonsei_data {
     bool link_alive;
     uint16_t rows[ROWS_MAX];
     struct stats stats;
+    atomic_t led_layer;
 
     K_KERNEL_STACK_MEMBER(stack, 1536);
     struct k_thread thread;
@@ -311,6 +343,55 @@ static void send_host_connection(struct sonsei_data *data) {
     queue_packet(data, CMD_HOST_CONNECTION, host, sizeof(host));
 }
 
+/* ----------------------------------------------------------------- LEDs */
+
+static void send_led_mode(struct sonsei_data *data) {
+    uint8_t mode[10] = {0};
+
+    /* LedModeSerializable settings {id, step, brightness, delay}, then layer and fade. */
+    sys_put_le32(LED_MODE_LAYER, &mode[0]);
+    mode[8] = MIN((uint8_t)atomic_get(&data->led_layer), LED_LAYERS - 1);
+    mode[9] = 0;
+    queue_packet(data, CMD_MODE_LED, mode, sizeof(mode));
+}
+
+static void send_leds(struct sonsei_data *data) {
+    const struct sonsei_config *cfg = data->dev->config;
+    uint8_t payload[PACKET_DATA_MAX];
+
+    /* Palette, in pieces of 6, 6 and 4 colours: {first colour, r, g, b, ...}. */
+    static const uint8_t pieces[][2] = {{0, 6}, {6, 6}, {12, 4}};
+    for (int i = 0; i < ARRAY_SIZE(pieces); i++) {
+        payload[0] = pieces[i][0];
+        memcpy(&payload[1], &cfg->palette[pieces[i][0] * 3], pieces[i][1] * 3);
+        queue_packet(data, CMD_PALETTE_COLORS, payload, 1 + pieces[i][1] * 3);
+    }
+
+    /* Colour maps, one palette entry per layer: {layer, two LEDs per byte, low nibble first}. */
+    const int leds_per_packet = (PACKET_DATA_MAX - 1) * 2;
+    for (int layer = 0; layer < LED_LAYERS; layer++) {
+        uint8_t color = layer < cfg->layer_colors_len ? cfg->layer_colors[layer]
+                                                      : cfg->layer_colors[0];
+        color &= 0x0f;
+        for (int sent = 0; sent < cfg->led_count; sent += leds_per_packet) {
+            int leds = MIN(cfg->led_count - sent, leds_per_packet);
+            int bytes = (leds + 1) / 2;
+            payload[0] = layer;
+            memset(&payload[1], color | (color << 4), bytes);
+            if (leds & 1) {
+                payload[bytes] &= 0x0f;
+            }
+            queue_packet(data, CMD_LAYER_KEYMAP_COLORS, payload, 1 + bytes);
+        }
+    }
+
+    /* Brightness {backlight, underglow, brightness effect, take control}. */
+    const uint8_t brightness[4] = {cfg->led_brightness, 0, 0, 0};
+    queue_packet(data, CMD_BRIGHTNESS, brightness, sizeof(brightness));
+
+    send_led_mode(data);
+}
+
 static void packet_received(struct sonsei_data *data, struct packet *p) {
     uint8_t *buf = p->buf;
     uint8_t command = buf[0];
@@ -332,6 +413,7 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
             queue_packet(data, CMD_CONNECTED, NULL, 0);
             queue_packet(data, CMD_CONFIGURATION, &config_request, 1);
             send_host_connection(data);
+            send_leds(data);
             data->side = SIDE_CONNECTED;
             LOG_INF("keyscanner connected (device %d)", device);
         }
@@ -357,6 +439,12 @@ static void packet_received(struct sonsei_data *data, struct packet *p) {
     }
     case CMD_HOST_CONNECTION_STATUS:
         send_host_connection(data);
+        break;
+    case CMD_RETRY_LAYERS:
+        send_leds(data);
+        break;
+    case CMD_MODE_LED:
+        send_led_mode(data);
         break;
     default:
         break;
@@ -444,7 +532,7 @@ static int sonsei_init(const struct device *dev) {
 
     data->dev = dev;
     k_msgq_init(&data->rx_queue, data->rx_queue_buf, sizeof(struct packet), QUEUE_DEPTH);
-    k_msgq_init(&data->tx_queue, data->tx_queue_buf, sizeof(struct packet), QUEUE_DEPTH);
+    k_msgq_init(&data->tx_queue, data->tx_queue_buf, sizeof(struct packet), TX_QUEUE_DEPTH);
     data->side = SIDE_DISCONNECTED;
 
     /* Restart the keyscanner so that both sides start the handshake fresh. */
@@ -486,6 +574,10 @@ static int sonsei_init(const struct device *dev) {
 #define SONSEI_INST(n)                                                                             \
     BUILD_ASSERT(DT_INST_PROP(n, rows) <= ROWS_MAX, "at most 5 rows");                             \
     BUILD_ASSERT(DT_INST_PROP(n, columns) <= 16, "at most 16 columns");                            \
+    BUILD_ASSERT(DT_INST_PROP_LEN(n, led_palette) == PALETTE_COLORS * 3, "16 RGB colours");        \
+    BUILD_ASSERT(DT_INST_PROP_LEN(n, led_layer_colors) >= 1, "at least one layer colour");         \
+    static const uint8_t sonsei_palette_##n[] = DT_INST_PROP(n, led_palette);                      \
+    static const uint8_t sonsei_layer_colors_##n[] = DT_INST_PROP(n, led_layer_colors);            \
     static struct sonsei_data sonsei_data_##n;                                                     \
     static const struct sonsei_config sonsei_config_##n = {                                       \
         .reset = GPIO_DT_SPEC_INST_GET_OR(n, reset_gpios, {0}),                                    \
@@ -495,8 +587,27 @@ static int sonsei_init(const struct device *dev) {
         .csn = DT_INST_PROP(n, csn_pin),                                                           \
         .rows = DT_INST_PROP(n, rows),                                                             \
         .columns = DT_INST_PROP(n, columns),                                                       \
+        .led_count = DT_INST_PROP(n, led_count),                                                   \
+        .led_brightness = DT_INST_PROP(n, led_brightness),                                         \
+        .palette = sonsei_palette_##n,                                                             \
+        .layer_colors = sonsei_layer_colors_##n,                                                   \
+        .layer_colors_len = DT_INST_PROP_LEN(n, led_layer_colors),                                 \
     };                                                                                             \
     DEVICE_DT_INST_DEFINE(n, sonsei_init, NULL, &sonsei_data_##n, &sonsei_config_##n, POST_KERNEL, \
                           CONFIG_KSCAN_INIT_PRIORITY, &sonsei_api);
 
 DT_INST_FOREACH_STATUS_OKAY(SONSEI_INST)
+
+/* Show the highest active layer's colours. */
+static int sonsei_layer_listener(const zmk_event_t *eh) {
+    struct sonsei_data *data = &sonsei_data_0;
+
+    atomic_set(&data->led_layer, zmk_keymap_highest_layer_active());
+    if (data->side == SIDE_CONNECTED) {
+        send_led_mode(data);
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(sonsei_kscan_layers, sonsei_layer_listener);
+ZMK_SUBSCRIPTION(sonsei_kscan_layers, layer_state_changed);
