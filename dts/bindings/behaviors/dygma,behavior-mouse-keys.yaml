@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  Mouse keys that work like Dygma's firmware: constant speed, diagonals as
+  fast as straight lines, and Shift changing the speed at any time while the
+  keys are held. The parameter is a direction from
+  <dt-bindings/sonsei/mouse_keys.h>, with MK_WHEEL to scroll and MK_ALT for
+  the -alt speeds. Point a zmk,input-listener at the node.
+
+compatible: "dygma,behavior-mouse-keys"
+
+include: one_param.yaml
+
+properties:
+  tick-ms:
+    type: int
+    default: 8
+    description: Time between pointer movements.
+  speed:
+    type: int
+    required: true
+    description: Pointer speed, in pixels per second.
+  speed-alt:
+    type: int
+    description: Pointer speed of MK_ALT keys. Defaults to speed.
+  shift-percent:
+    type: int
+    default: 100
+    description: Speed and scrolling while Shift is held, in percent.
+  shift-percent-alt:
+    type: int
+    description: shift-percent for MK_ALT keys. Defaults to shift-percent.
+  wheel-period-ms:
+    type: int
+    default: 100
+    description: Time between scroll steps. The first comes on press.
+  wheel-steps:
+    type: int
+    default: 1
+    description: Wheel detents per scroll step.
+  wheel-steps-alt:
+    type: int
+    description: Wheel detents per scroll step of MK_ALT keys. Defaults to wheel-steps.

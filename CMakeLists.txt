@@ -15,3 +15,9 @@ endif()
 if(CONFIG_SONSEI_SLIDE_SWITCH)
   target_sources(app PRIVATE src/sonsei_slide_switch.c)
 endif()
+
+zephyr_include_directories(include)
+
+if(CONFIG_DYGMA_BEHAVIOR_MOUSE_KEYS)
+  target_sources(app PRIVATE src/behaviors/behavior_mouse_keys.c)
+endif()
