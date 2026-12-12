@@ -12,8 +12,9 @@
  * flash writes (settings, the bootloader request) fail with -ECANCELED,
  * because the flash driver schedules them around the radio.
  *
- * The preference is applied shortly after start and again once ZMK has
- * loaded its stored one, which would otherwise win.
+ * The preference is applied when ZMK's settings have been loaded (a
+ * settings commit handler; the stored preference would otherwise win), and
+ * again shortly after start as a fallback.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -25,6 +26,7 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 
 #include <zmk/endpoints.h>
 
@@ -62,6 +64,14 @@ static K_WORK_DELAYABLE_DEFINE(apply_again_work, apply);
 static void changed(const struct device *port, struct gpio_callback *cb, uint32_t pins) {
     k_work_reschedule(&apply_work, K_MSEC(SETTLE_MS));
 }
+
+/* Runs once ZMK's stored settings, the preferred output among them, are loaded. */
+static int settings_loaded(void) {
+    apply(NULL);
+    return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(sonsei_switch, "sonsei_switch", NULL, NULL, settings_loaded, NULL);
 
 static int watch(const struct gpio_dt_spec *pin, struct gpio_callback *cb) {
     if (!gpio_is_ready_dt(pin)) {
