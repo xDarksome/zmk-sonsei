@@ -4,7 +4,8 @@
 
 /*
  * Mouse keys modelled on Dygma's MouseKeys plugin: the pointer moves at a
- * constant speed, two held directions move along the diagonal at the same
+ * constant speed (normal, MK_ALT, or "both" when a direction is held with
+ * and without MK_ALT at once, for moving and scrolling alike), two held directions move along the diagonal at the same
  * speed (each axis x99/140), the speed modifier is read on every movement
  * rather than on key press, and scrolling steps at once on press, then every
  * period.
@@ -46,11 +47,12 @@ enum { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT, DIRS };
 struct mouse_keys_config {
     uint16_t tick_ms;
     uint16_t tick_ms_usb;
-    uint16_t speed[2];
-    uint16_t mod_percent[2];
+    /* Normal, MK_ALT, and both for one direction. */
+    uint16_t speed[3];
+    uint16_t mod_percent[3];
     bool shift_mod;
     uint16_t wheel_period_ms;
-    uint16_t wheel_steps[2];
+    uint16_t wheel_steps[3];
 };
 
 struct mouse_keys_data {
@@ -151,13 +153,19 @@ static bool moving(const struct mouse_keys_data *data) {
     return false;
 }
 
-static bool moving_alt(const struct mouse_keys_data *data) {
+/* Speed tier: 2 if a direction is held with and without MK_ALT, 1 if any MK_ALT key is held. */
+static int move_tier(const struct mouse_keys_data *data) {
+    int tier = 0;
+
     for (int dir = 0; dir < DIRS; dir++) {
+        if (data->move_held[dir][0] && data->move_held[dir][1]) {
+            return 2;
+        }
         if (data->move_held[dir][1]) {
-            return true;
+            tier = 1;
         }
     }
-    return false;
+    return tier;
 }
 
 static uint16_t tick_ms(const struct mouse_keys_config *cfg) {
@@ -166,10 +174,10 @@ static uint16_t tick_ms(const struct mouse_keys_config *cfg) {
 }
 
 static uint16_t percent(const struct mouse_keys_config *cfg, const struct mouse_keys_data *data,
-                        bool alt) {
+                        int tier) {
     bool mod = data->mod_held ||
                (cfg->shift_mod && (zmk_hid_get_explicit_mods() & (MOD_LSFT | MOD_RSFT)));
-    return mod ? cfg->mod_percent[alt] : 100;
+    return mod ? cfg->mod_percent[tier] : 100;
 }
 
 static struct rel_event wheel_event(int dir, int32_t steps) {
@@ -251,10 +259,10 @@ static void mouse_keys_work(struct k_work *work) {
     int count = 0;
 
     if (moving(data) && now >= data->next_move) {
-        bool alt = moving_alt(data);
+        int tier = move_tier(data);
         int dx = held(data->move_held[DIR_RIGHT]) - held(data->move_held[DIR_LEFT]);
         int dy = held(data->move_held[DIR_DOWN]) - held(data->move_held[DIR_UP]);
-        float step = (float)cfg->speed[alt] * percent(cfg, data, alt) / 100 *
+        float step = (float)cfg->speed[tier] * percent(cfg, data, tier) / 100 *
                      elapsed(&data->last_move, now, tick) / 1000;
 
         if (dx && dy) {
@@ -282,7 +290,8 @@ static void mouse_keys_work(struct k_work *work) {
     }
 
     if (data->wheel_dir >= 0 && now >= data->next_wheel) {
-        bool alt = data->wheel_alt;
+        const uint8_t *held = data->wheel_held[data->wheel_dir];
+        int alt = held[0] && held[1] ? 2 : data->wheel_alt;
         int32_t steps;
 
         if (data->wheel_units) {
@@ -404,18 +413,22 @@ static const struct behavior_driver_api mouse_keys_api = {
     .binding_released = on_released,
 };
 
+#define SPEED_ALT(n) DT_INST_PROP_OR(n, speed_alt, DT_INST_PROP(n, speed))
+#define MOD_PERCENT_ALT(n) DT_INST_PROP_OR(n, mod_percent_alt, DT_INST_PROP(n, mod_percent))
+#define WHEEL_STEPS_ALT(n) DT_INST_PROP_OR(n, wheel_steps_alt, DT_INST_PROP(n, wheel_steps))
+
 #define MOUSE_KEYS_INST(n)                                                                         \
     static struct mouse_keys_data mouse_keys_data_##n;                                             \
     static const struct mouse_keys_config mouse_keys_config_##n = {                                \
         .tick_ms = DT_INST_PROP(n, tick_ms),                                                       \
         .tick_ms_usb = DT_INST_PROP_OR(n, tick_ms_usb, DT_INST_PROP(n, tick_ms)),                  \
-        .speed = {DT_INST_PROP(n, speed), DT_INST_PROP_OR(n, speed_alt, DT_INST_PROP(n, speed))},  \
-        .mod_percent = {DT_INST_PROP(n, mod_percent),                                              \
-                        DT_INST_PROP_OR(n, mod_percent_alt, DT_INST_PROP(n, mod_percent))},        \
+        .speed = {DT_INST_PROP(n, speed), SPEED_ALT(n), DT_INST_PROP_OR(n, speed_both, SPEED_ALT(n))}, \
+        .mod_percent = {DT_INST_PROP(n, mod_percent), MOD_PERCENT_ALT(n),                          \
+                        DT_INST_PROP_OR(n, mod_percent_both, MOD_PERCENT_ALT(n))},                 \
         .shift_mod = DT_INST_PROP(n, shift_mod),                                                   \
         .wheel_period_ms = DT_INST_PROP(n, wheel_period_ms),                                       \
-        .wheel_steps = {DT_INST_PROP(n, wheel_steps),                                              \
-                        DT_INST_PROP_OR(n, wheel_steps_alt, DT_INST_PROP(n, wheel_steps))},        \
+        .wheel_steps = {DT_INST_PROP(n, wheel_steps), WHEEL_STEPS_ALT(n),                          \
+                        DT_INST_PROP_OR(n, wheel_steps_both, WHEEL_STEPS_ALT(n))},                 \
     };                                                                                             \
     BEHAVIOR_DT_INST_DEFINE(n, mouse_keys_init, NULL, &mouse_keys_data_##n,                        \
                             &mouse_keys_config_##n, POST_KERNEL,                                   \

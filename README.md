@@ -81,7 +81,7 @@ The [zmk-nix](https://github.com/lilyinstarlight/zmk-nix) `buildKeyboard` builde
 
 ZMK's `&mmv` and `&msc` work per key and per axis. `dygma,behavior-mouse-keys` works like Dygma's firmware instead:
 
-- The pointer moves at a constant speed.
+- The pointer moves at a constant speed: normal, `MK_ALT` (fast), or `speed-both` while a direction is held both ways at once. Scrolling has the same three speeds.
 - Two held directions move along the diagonal at the same speed.
 - A speed modifier key (`MK_MOD`) changes the speed at any time while you hold the keys, without sending anything to the computer. Shift can do the same (`shift-mod`).
 - Scrolling steps once on press, then once every period.

@@ -28,6 +28,11 @@ properties:
   speed-alt:
     type: int
     description: Pointer speed of MK_ALT keys. Defaults to speed.
+  speed-both:
+    type: int
+    description: |
+      Pointer speed while a direction is held both with and without MK_ALT.
+      Defaults to speed-alt.
   mod-percent:
     type: int
     default: 100
@@ -35,6 +40,9 @@ properties:
   mod-percent-alt:
     type: int
     description: mod-percent for MK_ALT keys. Defaults to mod-percent.
+  mod-percent-both:
+    type: int
+    description: mod-percent for speed-both and wheel-steps-both. Defaults to mod-percent-alt.
   shift-mod:
     type: boolean
     description: Shift also acts as the speed modifier.
@@ -49,3 +57,8 @@ properties:
   wheel-steps-alt:
     type: int
     description: Wheel detents per scroll step of MK_ALT keys. Defaults to wheel-steps.
+  wheel-steps-both:
+    type: int
+    description: |
+      Wheel detents per scroll step while a scroll direction is held both with
+      and without MK_ALT. Defaults to wheel-steps-alt.
