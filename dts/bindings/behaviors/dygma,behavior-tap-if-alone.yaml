@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  Hold binding on from the moment the key is pressed; tap binding on release
+  only if the key was pressed alone: no other key down when it was pressed,
+  none pressed while it was down, released within tapping-term-ms. Unlike a
+  hold-tap, keys held before it count. The first parameter goes to the hold
+  binding, the second to the tap binding.
+
+compatible: "dygma,behavior-tap-if-alone"
+
+include: two_param.yaml
+
+properties:
+  bindings:
+    type: phandles
+    required: true
+    description: The hold binding, then the tap binding.
+  tapping-term-ms:
+    type: int
+    default: 200

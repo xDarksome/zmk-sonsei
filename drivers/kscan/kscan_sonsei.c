@@ -142,6 +142,8 @@ struct sonsei_config {
     uint8_t layer_colors_len;
     const uint8_t *overrides; /* triples: layer, LED, palette entry */
     uint8_t overrides_len;
+    const uint8_t *skip_layers; /* layers that don't change the colours */
+    uint8_t skip_layers_len;
 };
 
 struct stats {
@@ -628,6 +630,10 @@ static int sonsei_init(const struct device *dev) {
     COND_CODE_1(DT_INST_NODE_HAS_PROP(n, led_overrides),                                           \
                 (static const uint8_t sonsei_overrides_##n[] = DT_INST_PROP(n, led_overrides);),   \
                 (static const uint8_t sonsei_overrides_##n[1];))                                   \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, led_skip_layers),                                         \
+                (static const uint8_t sonsei_skip_layers_##n[] =                                   \
+                     DT_INST_PROP(n, led_skip_layers);),                                           \
+                (static const uint8_t sonsei_skip_layers_##n[1];))                                 \
     static struct sonsei_data sonsei_data_##n;                                                     \
     static const struct sonsei_config sonsei_config_##n = {                                       \
         .reset = GPIO_DT_SPEC_INST_GET_OR(n, reset_gpios, {0}),                                    \
@@ -644,17 +650,36 @@ static int sonsei_init(const struct device *dev) {
         .layer_colors_len = DT_INST_PROP_LEN(n, led_layer_colors),                                 \
         .overrides = sonsei_overrides_##n,                                                         \
         .overrides_len = DT_INST_PROP_LEN_OR(n, led_overrides, 0),                                 \
+        .skip_layers = sonsei_skip_layers_##n,                                                     \
+        .skip_layers_len = DT_INST_PROP_LEN_OR(n, led_skip_layers, 0),                             \
     };                                                                                             \
     DEVICE_DT_INST_DEFINE(n, sonsei_init, NULL, &sonsei_data_##n, &sonsei_config_##n, POST_KERNEL, \
                           CONFIG_KSCAN_INIT_PRIORITY, &sonsei_api);
 
 DT_INST_FOREACH_STATUS_OKAY(SONSEI_INST)
 
-/* Show the highest active layer's colours. */
+static bool skip_layer(const struct sonsei_config *cfg, int layer) {
+    for (int i = 0; i < cfg->skip_layers_len; i++) {
+        if (cfg->skip_layers[i] == layer) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Show the colours of the highest active layer that isn't skipped. */
 static int sonsei_layer_listener(const zmk_event_t *eh) {
     struct sonsei_data *data = &sonsei_data_0;
+    const struct sonsei_config *cfg = &sonsei_config_0;
+    int layer = 0;
 
-    atomic_set(&data->led_layer, zmk_keymap_highest_layer_active());
+    for (int i = ZMK_KEYMAP_LAYERS_LEN - 1; i > 0; i--) {
+        if (zmk_keymap_layer_active(i) && !skip_layer(cfg, i)) {
+            layer = i;
+            break;
+        }
+    }
+    atomic_set(&data->led_layer, layer);
     if (data->side == SIDE_CONNECTED) {
         send_led_mode(data);
     }

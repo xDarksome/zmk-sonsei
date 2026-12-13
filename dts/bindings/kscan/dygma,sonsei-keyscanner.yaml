@@ -69,3 +69,10 @@ properties:
     description: |
       Per-LED exceptions as triples: layer, LED index (0-55, the keyscanner's
       LED order), palette entry.
+
+  led-skip-layers:
+    type: uint8-array
+    description: |
+      Layers that don't change the LEDs: the highest active layer not in this
+      list shows its colours. For held layers, so the LEDs keep showing the
+      mode underneath.

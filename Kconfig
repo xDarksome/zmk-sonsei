@@ -49,3 +49,9 @@ config DYGMA_BEHAVIOR_MOUSE_KEYS
     help
       Mouse keys that work like Dygma's firmware: constant speed, diagonals
       as fast as straight lines, and Shift changing the speed while held.
+
+DT_COMPAT_DYGMA_BEHAVIOR_TAP_IF_ALONE := dygma,behavior-tap-if-alone
+
+config DYGMA_BEHAVIOR_TAP_IF_ALONE
+    bool "Hold at once, tap only when pressed alone"
+    default $(dt_compat_enabled,$(DT_COMPAT_DYGMA_BEHAVIOR_TAP_IF_ALONE))

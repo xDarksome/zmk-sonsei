@@ -65,6 +65,7 @@ Build for the board `sonsei`. Your config can contain:
       led-layer-colors = [0c];        /* every layer: palette entry 12 */
       led-overrides = [04 34 01];     /* layer 4: LED 52 in palette entry 1 */
       led-brightness = <100>;
+      led-skip-layers = [05 06];      /* held layers 5 and 6 keep the colours below */
   };
   ```
 
@@ -115,6 +116,21 @@ It needs `CONFIG_ZMK_POINTING=y`. Add it to your keymap:
 ```
 
 Then bind `&mk MK_UP`, `&mk MK_SCRL_DOWN`, `&mk (MK_LEFT | MK_ALT)` or `&mk MK_MOD`. [dygma,behavior-mouse-keys.yaml](dts/bindings/behaviors/dygma,behavior-mouse-keys.yaml) lists the properties.
+
+## Tap only if pressed alone
+
+`dygma,behavior-tap-if-alone` is a hold-tap for keys whose hold must act at once and whose tap must not fire by accident, such as a mouse speed key that also switches mode. The hold binding is on from the moment the key goes down. On release, the tap binding fires only if no other key was down when it was pressed, none was pressed while it was down, and it was released within `tapping-term-ms`:
+
+```dts
+mk_mode: mouse_speed_mode {
+    compatible = "dygma,behavior-tap-if-alone";
+    #binding-cells = <2>;
+    bindings = <&mk>, <&to>;
+    tapping-term-ms = <250>;
+};
+```
+
+Bind it as `&mk_mode MK_MOD 0`: hold for the speed key, tap alone for layer 0.
 
 ## Flashing
 
