@@ -349,7 +349,12 @@ static int on_pressed(struct zmk_behavior_binding *binding,
             data->last_move = now;
             data->next_move = now + tick_ms(cfg);
         }
-        data->move_held[dir][alt]++;
+        /* A key may move in two directions: a diagonal. */
+        for (int d = 0; d < DIRS; d++) {
+            if (binding->param1 & BIT(d)) {
+                data->move_held[d][alt]++;
+            }
+        }
     }
 
     schedule(data, now);
@@ -391,8 +396,12 @@ static int on_released(struct zmk_behavior_binding *binding,
                 }
             }
         }
-    } else if (data->move_held[dir][alt]) {
-        data->move_held[dir][alt]--;
+    } else {
+        for (int d = 0; d < DIRS; d++) {
+            if ((binding->param1 & BIT(d)) && data->move_held[d][alt]) {
+                data->move_held[d][alt]--;
+            }
+        }
     }
 
     schedule(data, now);
