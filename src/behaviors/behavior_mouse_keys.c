@@ -5,7 +5,8 @@
 /*
  * Mouse keys modelled on Dygma's MouseKeys plugin: the pointer moves at a
  * constant speed (normal, MK_ALT, or "both" when a direction is held with
- * and without MK_ALT at once, for moving and scrolling alike), two held directions move along the diagonal at the same
+ * and without MK_ALT at once, for moving and scrolling alike; the MK_SLOW
+ * and MK_FAST modifier keys, held or locked, override it), two held directions move along the diagonal at the same
  * speed (each axis x99/140), the speed modifier is read on every movement
  * rather than on key press, and scrolling steps at once on press, then every
  * period.
@@ -53,6 +54,9 @@ struct mouse_keys_config {
     bool shift_mod;
     uint16_t wheel_period_ms;
     uint16_t wheel_steps[3];
+    /* While MK_SLOW / MK_FAST is held or locked (not both): these instead. */
+    uint16_t speed_slow, speed_fast;
+    uint16_t wheel_steps_slow, wheel_steps_fast;
 };
 
 struct mouse_keys_data {
@@ -62,6 +66,8 @@ struct mouse_keys_data {
     uint8_t move_held[DIRS][2];
     uint8_t wheel_held[DIRS][2];
     uint8_t mod_held;
+    uint8_t slow_held, fast_held;
+    bool slow_locked, fast_locked;
     /* The scroll key in effect: the last one pressed that is still held. */
     int8_t wheel_dir;
     bool wheel_alt;
@@ -173,6 +179,16 @@ static uint16_t tick_ms(const struct mouse_keys_config *cfg) {
                                                                       : cfg->tick_ms;
 }
 
+enum speed_sel { SEL_NONE, SEL_SLOW, SEL_FAST };
+
+/* The slow or fast modifier in effect: one of them held or locked, not both. */
+static enum speed_sel speed_sel(const struct mouse_keys_data *data) {
+    bool slow = data->slow_held || data->slow_locked;
+    bool fast = data->fast_held || data->fast_locked;
+
+    return slow == fast ? SEL_NONE : (slow ? SEL_SLOW : SEL_FAST);
+}
+
 static uint16_t percent(const struct mouse_keys_config *cfg, const struct mouse_keys_data *data,
                         int tier) {
     bool mod = data->mod_held ||
@@ -262,7 +278,11 @@ static void mouse_keys_work(struct k_work *work) {
         int tier = move_tier(data);
         int dx = held(data->move_held[DIR_RIGHT]) - held(data->move_held[DIR_LEFT]);
         int dy = held(data->move_held[DIR_DOWN]) - held(data->move_held[DIR_UP]);
-        float step = (float)cfg->speed[tier] * percent(cfg, data, tier) / 100 *
+        enum speed_sel sel = speed_sel(data);
+        uint16_t speed = sel == SEL_SLOW   ? cfg->speed_slow
+                         : sel == SEL_FAST ? cfg->speed_fast
+                                           : cfg->speed[tier];
+        float step = (float)speed * percent(cfg, data, tier) / 100 *
                      elapsed(&data->last_move, now, tick) / 1000;
 
         if (dx && dy) {
@@ -292,18 +312,22 @@ static void mouse_keys_work(struct k_work *work) {
     if (data->wheel_dir >= 0 && now >= data->next_wheel) {
         const uint8_t *held = data->wheel_held[data->wheel_dir];
         int alt = held[0] && held[1] ? 2 : data->wheel_alt;
+        enum speed_sel sel = speed_sel(data);
+        uint16_t wheel_steps = sel == SEL_SLOW   ? cfg->wheel_steps_slow
+                               : sel == SEL_FAST ? cfg->wheel_steps_fast
+                                                 : cfg->wheel_steps[alt];
         int32_t steps;
 
         if (data->wheel_units) {
             /* Detents per second, in units, spread over ticks. */
-            data->rem_wheel += (float)cfg->wheel_steps[alt] * percent(cfg, data, alt) / 100 *
+            data->rem_wheel += (float)wheel_steps * percent(cfg, data, alt) / 100 *
                                data->wheel_units * elapsed(&data->last_wheel, now, tick) /
                                cfg->wheel_period_ms;
             steps = (int32_t)data->rem_wheel;
             data->rem_wheel -= steps;
             data->next_wheel = now + tick;
         } else {
-            int32_t amount = cfg->wheel_steps[alt] * percent(cfg, data, alt) + data->wheel_rem;
+            int32_t amount = wheel_steps * percent(cfg, data, alt) + data->wheel_rem;
             steps = amount / 100;
             data->wheel_rem = amount - steps * 100;
             data->next_wheel = now + cfg->wheel_period_ms;
@@ -328,6 +352,17 @@ static int on_pressed(struct zmk_behavior_binding *binding,
     bool alt = binding->param1 & MK_ALT;
     int64_t now = k_uptime_get();
 
+    if (binding->param1 & (MK_SLOW | MK_FAST)) {
+        bool slow = binding->param1 & MK_SLOW;
+
+        if (binding->param1 & MK_LOCK) {
+            bool *locked = slow ? &data->slow_locked : &data->fast_locked;
+            *locked = !*locked;
+        } else {
+            (*(slow ? &data->slow_held : &data->fast_held))++;
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     if (binding->param1 & MK_MOD) {
         data->mod_held++;
         return ZMK_BEHAVIOR_OPAQUE;
@@ -369,6 +404,14 @@ static int on_released(struct zmk_behavior_binding *binding,
     bool alt = binding->param1 & MK_ALT;
     int64_t now = k_uptime_get();
 
+    if (binding->param1 & (MK_SLOW | MK_FAST)) {
+        uint8_t *held = (binding->param1 & MK_SLOW) ? &data->slow_held : &data->fast_held;
+
+        if (!(binding->param1 & MK_LOCK) && *held) {
+            (*held)--;
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     if (binding->param1 & MK_MOD) {
         if (data->mod_held) {
             data->mod_held--;
@@ -438,6 +481,10 @@ static const struct behavior_driver_api mouse_keys_api = {
         .wheel_period_ms = DT_INST_PROP(n, wheel_period_ms),                                       \
         .wheel_steps = {DT_INST_PROP(n, wheel_steps), WHEEL_STEPS_ALT(n),                          \
                         DT_INST_PROP_OR(n, wheel_steps_both, WHEEL_STEPS_ALT(n))},                 \
+        .speed_slow = DT_INST_PROP_OR(n, speed_slow, DT_INST_PROP(n, speed)),                      \
+        .speed_fast = DT_INST_PROP_OR(n, speed_fast, DT_INST_PROP(n, speed)),                      \
+        .wheel_steps_slow = DT_INST_PROP_OR(n, wheel_steps_slow, DT_INST_PROP(n, wheel_steps)),    \
+        .wheel_steps_fast = DT_INST_PROP_OR(n, wheel_steps_fast, DT_INST_PROP(n, wheel_steps)),    \
     };                                                                                             \
     BEHAVIOR_DT_INST_DEFINE(n, mouse_keys_init, NULL, &mouse_keys_data_##n,                        \
                             &mouse_keys_config_##n, POST_KERNEL,                                   \

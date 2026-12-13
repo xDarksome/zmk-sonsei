@@ -83,6 +83,7 @@ ZMK's `&mmv` and `&msc` work per key and per axis. `dygma,behavior-mouse-keys` w
 
 - The pointer moves at a constant speed: normal, `MK_ALT` (fast), or `speed-both` while a direction is held both ways at once. Scrolling has the same three speeds.
 - Two held directions, or one diagonal key (`MK_UP_LEFT` …), move along the diagonal at the same speed.
+- Slow and fast modifier keys (`MK_SLOW`, `MK_FAST`) switch to `speed-slow` / `speed-fast` (and `wheel-steps-slow` / `-fast`) while held; with `MK_LOCK` a key toggles that speed on until toggled again. Both at once cancel out.
 - A speed modifier key (`MK_MOD`) changes the speed at any time while you hold the keys, without sending anything to the computer. Shift can do the same (`shift-mod`).
 - Scrolling steps once on press, then once every period.
 - With `CONFIG_ZMK_POINTING_SMOOTH_SCROLLING=y`, hosts that set the HID resolution multiplier (Linux, Windows) scroll smoothly at the same rate, at least one detent per press. Hosts that don't (macOS) keep whole detents.

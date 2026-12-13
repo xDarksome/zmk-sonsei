@@ -57,6 +57,18 @@ properties:
   wheel-steps-alt:
     type: int
     description: Wheel detents per scroll step of MK_ALT keys. Defaults to wheel-steps.
+  speed-slow:
+    type: int
+    description: Pointer speed while an MK_SLOW key is held or locked. Defaults to speed.
+  speed-fast:
+    type: int
+    description: Pointer speed while an MK_FAST key is held or locked. Defaults to speed.
+  wheel-steps-slow:
+    type: int
+    description: wheel-steps while an MK_SLOW key is held or locked. Defaults to wheel-steps.
+  wheel-steps-fast:
+    type: int
+    description: wheel-steps while an MK_FAST key is held or locked. Defaults to wheel-steps.
   wheel-steps-both:
     type: int
     description: |
