@@ -30,3 +30,7 @@ endif()
 if(CONFIG_DYGMA_BEHAVIOR_MOUSE_KEYS AND CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
   zephyr_ld_options(-Wl,--wrap=zmk_pointing_resolution_multipliers_process_report)
 endif()
+
+if(CONFIG_SONSEI_ENDPOINT_LAYERS)
+  target_sources(app PRIVATE src/sonsei_endpoint_layers.c)
+endif()

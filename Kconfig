@@ -55,3 +55,10 @@ DT_COMPAT_DYGMA_BEHAVIOR_TAP_IF_ALONE := dygma,behavior-tap-if-alone
 config DYGMA_BEHAVIOR_TAP_IF_ALONE
     bool "Hold at once, tap only when pressed alone"
     default $(dt_compat_enabled,$(DT_COMPAT_DYGMA_BEHAVIOR_TAP_IF_ALONE))
+
+config SONSEI_ENDPOINT_LAYERS
+    bool "Each output keeps its own locked layers"
+    help
+      USB and every Bluetooth profile remember the locked layers (modes
+      turned on with &to or a locking &tog) they were left with, and get
+      them back when they become the output again.

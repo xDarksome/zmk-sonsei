@@ -118,6 +118,10 @@ It needs `CONFIG_ZMK_POINTING=y`. Add it to your keymap:
 
 Then bind `&mk MK_UP`, `&mk MK_SCRL_DOWN`, `&mk (MK_LEFT | MK_ALT)` or `&mk MK_MOD`. [dygma,behavior-mouse-keys.yaml](dts/bindings/behaviors/dygma,behavior-mouse-keys.yaml) lists the properties.
 
+## A mode per output
+
+With `CONFIG_SONSEI_ENDPOINT_LAYERS=y`, USB and every Bluetooth profile keep their own locked layers: the modes turned on with `&to` or a locking `&tog`. Switching output saves the current ones for the output you leave and restores the ones of the output you switch to, so each computer gets back the mode it was in. An output used for the first time keeps the current layers.
+
 ## Tap only if pressed alone
 
 `dygma,behavior-tap-if-alone` is a hold-tap for keys whose hold must act at once and whose tap must not fire by accident, such as a mouse speed key that also switches mode. The hold binding is on from the moment the key goes down. On release, the tap binding fires only if no other key was down when it was pressed, none was pressed while it was down, and it was released within `tapping-term-ms`:
