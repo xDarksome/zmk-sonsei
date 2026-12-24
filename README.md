@@ -149,7 +149,13 @@ flash.py flash Wireless_neuron.bin   # write a sealed image, then start it
 
 How `bootloader` gets there:
 
-- **From ZMK:** it uses a 1200-baud touch on ZMK's serial port.
+- **From ZMK:** it uses a 1200-baud touch on ZMK's serial port. To make flashing need someone at the keyboard, turn the touch off (`CONFIG_SONSEI_BOOTLOADER_TOUCH=n`), put a bootloader key in the keymap, and run `flash.py bootloader --key`, which waits for that key:
+
+  ```dts
+  / { behaviors { dygma_boot: dygma_boot { compatible = "dygma,behavior-bootloader"; #binding-cells = <0>; }; }; };
+  ```
+
+  Bind `&dygma_boot` (not ZMK's `&bootloader`, which asks for an nRF5 bootloader the Sonsei doesn't have).
 - **From Dygma's firmware:** it sends `upgrade.start`, then waits for a press of the top-left key, then sends `upgrade.neuron`. Run `flash.py backup` first, because Dygma's firmware erases its settings on the way into the bootloader. Afterwards `flash.py defaults` makes Dygma's firmware usable again: built-in keymap, lit LEDs.
 
 The first move from Dygma's firmware to ZMK can also go through Bazecor's custom firmware option. Give it a folder with the sealed `Wireless_neuron.bin` and Dygma's `keyscanner.bin`. That also flashes the keyscanner with Dygma's firmware.

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  Restarts the Sonsei into Dygma's bootloader, ready for flash.py or Bazecor
+  (flash.py bootloader --key). Not ZMK's &bootloader, which asks for the
+  nRF5 bootloader the Sonsei doesn't have.
+
+compatible: "dygma,behavior-bootloader"
+
+include: zero_param.yaml

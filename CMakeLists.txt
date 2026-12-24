@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: MIT
 
+if(CONFIG_SONSEI_BOOT_REQUEST)
+  target_sources(app PRIVATE src/sonsei_boot_request.c)
+endif()
+
 if(CONFIG_SONSEI_BOOTLOADER_TOUCH)
   target_sources(app PRIVATE src/sonsei_bootloader.c)
+endif()
+
+if(CONFIG_DYGMA_BEHAVIOR_BOOTLOADER)
+  target_sources(app PRIVATE src/behaviors/behavior_bootloader.c)
 endif()
 
 if(CONFIG_KSCAN_DYGMA_SONSEI)

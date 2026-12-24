@@ -6,7 +6,7 @@ Run with uv so that pyserial is available:
 
     uv run --with pyserial scripts/flash.py status
     uv run --with pyserial scripts/flash.py backup backup.json
-    uv run --with pyserial scripts/flash.py bootloader
+    uv run --with pyserial scripts/flash.py bootloader [--key]
     uv run --with pyserial scripts/flash.py info
     uv run --with pyserial scripts/flash.py flash Wireless_neuron.bin
     uv run --with pyserial scripts/flash.py defaults --backup backup.json
@@ -18,7 +18,8 @@ The keyboard is in one of three states, told apart by its USB ID:
                `upgrade.neuron` restart it into the bootloader. Dygma's
                firmware erases its settings first, so run `backup` before.
     1d50:615e  ZMK (zmk-sonsei). A 1200-baud touch restarts it into the
-               bootloader.
+               bootloader, or, with the touch turned off, a press of the
+               keymap's bootloader key (`bootloader --key`).
     35ef:0030  Dygma's bootloader. Takes the commands below.
 
 Bootloader commands, ASCII with 8-digit hex numbers, each answered with
@@ -213,6 +214,11 @@ def cmd_bootloader(args) -> None:
             port.write(b"upgrade.neuron\n")
             port.flush()
             time.sleep(1)  # let it act before closing the port drops DTR
+    elif args.key:
+        # The keymap's bootloader key: no touch, someone at the keyboard.
+        log(f"PRESS THE BOOTLOADER KEY on the keyboard now (waiting {args.wait} s)")
+        log(f"bootloader at {wait_for('bootloader', args.wait)}")
+        return
     elif state == "zmk":
         # A logging build has a second serial port (the console); touch them all.
         for p in serial.tools.list_ports.comports():
@@ -391,8 +397,11 @@ def main() -> None:
     p = sub.add_parser("bootloader", help="restart into Dygma's bootloader")
     p.add_argument("--yes", action="store_true",
                    help="from Dygma's firmware, accept that its settings are erased")
+    p.add_argument("--key", action="store_true",
+                   help="from ZMK, wait for the keymap's bootloader key instead of a 1200-baud touch")
     p.add_argument("--wait", type=int, default=60,
-                   help="seconds to wait for the top-left key press (Dygma's firmware)")
+                   help="seconds to wait for a key press (the top-left key in Dygma's firmware, "
+                        "the bootloader key with --key)")
     sub.add_parser("info", help="print the bootloader's info block")
     p = sub.add_parser("defaults", help="after Dygma's settings were erased: built-in keymap, lit LEDs")
     p.add_argument("--backup", help="take the palette from this backup file")
